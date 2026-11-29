@@ -7,6 +7,8 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-29
+
 ### Changed
 
 - Saving settings now asks to confirm training-data logging only after every
