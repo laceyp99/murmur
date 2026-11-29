@@ -7,6 +7,15 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-11-29
+
+### Changed
+
+- The Statistics tab now leads with large headline numbers (words delivered
+  and typical wait) and replaces rows of text with charts: how sessions ended,
+  where processing time goes, and wait time by Whisper setup. It also lists
+  the problems Murmur ran into and how many it recovered from automatically.
+
 ## [0.2.2] - 2026-11-29
 
 ### Changed

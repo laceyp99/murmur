@@ -88,32 +88,78 @@ def test_view_preserves_zero_unknown_and_separate_contexts():
     assert any("Storage unavailable" in notice for notice in view.notices)
     assert any("missing" in notice for notice in view.notices)
     assert any("Collection is off" in notice for notice in view.notices)
-    assert [value for value, _ in view.tiles] == ["2", "n/a", "0 ms", "0"]
-    rows = {label: value for _, section in view.sections for label, value in section}
-    assert rows["Needed transcription fallback"] == "0 of 1"
-    assert rows["Stop to clipboard (median / p95)"] == "0 ms / n/a"
-    assert rows["Clipboard"] == "1 ok, 1 failed"
-    assert rows["Ollama cleanup"] == "3 off, 2 skipped"
-    assert "Preparation" not in rows
-    assert "unknown cleanup" not in rows
-    model_rows = [(label, value) for label, value in rows.items() if "small" in label]
-    assert len(model_rows) == 1
-    label, value = model_rows[0]
-    assert "CPU" in label
-    assert "model-a" in label
-    assert "1" in value
-    assert "n/a" in value
-    assert rows["model-a cleanup"] == "1 failed"
-    assert rows["model-b cleanup"] == "1 ok"
+    assert (view.words.value, view.words.unit) == ("0", "words")
+    assert (view.wait.value, view.wait.unit) == ("0", "ms")
+    assert view.wait_range is None  # p95 unknown, so no range to draw.
+    assert [value for value, _ in view.tiles] == ["n/a", "2", "n/a"]
+    stages = {bar.label: bar for bar in view.stages}
+    assert stages["Clipboard"].detail == "1 ok · 1 failed"
+    assert stages["Clipboard"].value == "n/a"
+    assert stages["Clipboard"].fraction == 0
+    assert stages["Ollama cleanup"].detail == "3 off · 2 skipped"
+    assert "Preparation" not in stages
+    (model,) = view.models
+    assert "CPU" in model.label
+    assert "model-a" in model.label
+    assert (model.detail, model.value) == ("1 session", "n/a")
+    assert view.issues == ()
+    assert view.issues_note == "0 of 1 transcriptions needed the fallback path."
     assert len(view.footnotes) == 2  # Small-sample warning plus timing guidance.
 
 
-def test_single_cleanup_model_is_not_repeated_under_models():
+def test_view_sizes_charts_and_labels_issues():
     view = gui._statistics_view(
-        {"sessions": 1, "cleanup_groups": [{"model": "model-a", "success_count": 1}]}
+        {
+            "sessions": 10,
+            "counts": {"success": 7, "cancelled": 2, "failed": 1, "no_speech": 0},
+            "captured_minutes": 5,
+            "delivered_words": 1200,
+            "latency": {"median_seconds": 0.5, "p95_seconds": 2.4},
+            "stages": {
+                "capture": {"success_count": 10, "mean_seconds": 30},
+                "live_whisper": {"success_count": 9, "mean_seconds": 0.5},
+                "offline_whisper": {"success_count": 1, "mean_seconds": 2.0},
+                "clipboard": {"success_count": 7, "mean_seconds": 0.0001},
+            },
+            "model_groups": [
+                {
+                    "whisper_model": "slow",
+                    "sessions": 2,
+                    "latency": {"median_seconds": 2},
+                },
+                {
+                    "whisper_model": "fast",
+                    "sessions": 8,
+                    "latency": {"median_seconds": 1},
+                },
+            ],
+            "issues": {"live_empty": 1, "cleanup_timeout": 3, "new_code": 2},
+            "recovered_failures": 3,
+        }
     )
-    labels = [label for _, section in view.sections for label, _ in section]
-    assert "model-a cleanup" not in labels
+    assert "about 30 min to type at 40 wpm" in view.words.caption
+    assert view.wait_range == gui.WaitRange(0.5 / 3, 2.4 / 3, "p95 2.4 s", "3 s")
+    assert [(s.label, s.count, s.start, s.share) for s in view.outcomes] == [
+        ("Delivered", 7, 0, 0.7),
+        ("Cancelled", 2, 0.7, 0.2),
+        ("Failed", 1, 0.9, 0.1),
+    ]
+    # Recording is talking time, so it is left out of the processing bars.
+    assert [(b.label, b.fraction, b.muted) for b in view.stages] == [
+        ("Offline Whisper", 1, False),
+        ("Live Whisper", 0.25, True),
+        ("Clipboard", gui._MIN_BAR_FRACTION, False),
+    ]
+    assert [(b.label.split(" ")[0], b.fraction) for b in view.models] == [
+        ("fast", 0.5),
+        ("slow", 1),
+    ]
+    assert view.issues_title == "Hiccups · 3 fixed automatically"
+    assert view.issues == (
+        ("Ollama cleanup timed out", "3"),
+        ("New code", "2"),
+        ("Live text came back empty", "1"),
+    )
 
 
 @pytest.mark.parametrize(
@@ -136,7 +182,7 @@ def test_durations_use_milliseconds_for_quick_steps(seconds, text):
 def test_empty_history_shows_one_message_instead_of_zero_rows(enabled, title):
     view = gui._statistics_view({"sessions": 0, "enabled": enabled})
     assert view.empty[0] == title
-    assert view.tiles == view.sections == view.footnotes == ()
+    assert view.tiles == view.stages == view.footnotes == ()
 
 
 def test_csv_has_stable_allowlist_and_formula_safe_values(tmp_path):

@@ -12,6 +12,7 @@ import weakref
 from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from tkinter import filedialog, messagebox
 from typing import Any
@@ -69,14 +70,67 @@ Row = tuple[str, str]
 
 
 @dataclass(frozen=True)
+class Headline:
+    """One large number with its unit and a one-line caption."""
+
+    value: str
+    unit: str
+    caption: str
+
+
+# Placeholder for the empty-history view, which draws no headlines.
+_NO_HEADLINE = Headline("", "", "")
+
+
+@dataclass(frozen=True)
+class WaitRange:
+    """Median and p95 wait placed on a 0..scale track."""
+
+    median_fraction: float
+    p95_fraction: float
+    p95: str
+    scale: str
+
+
+@dataclass(frozen=True)
+class Segment:
+    """One outcome's slice of the session bar; kind selects its color."""
+
+    kind: str
+    label: str
+    count: int
+    start: float
+    share: float
+
+
+@dataclass(frozen=True)
+class Bar:
+    """A labelled bar; fraction is its length relative to the longest bar."""
+
+    label: str
+    detail: str
+    value: str
+    fraction: float
+    muted: bool = False
+
+
+@dataclass(frozen=True)
 class StatisticsView:
     """Display-ready statistics; the Statistics tab renders this without math."""
 
     notices: tuple[str, ...]
     empty: tuple[str, str] | None
-    tiles: tuple[Row, ...]
-    sections: tuple[tuple[str, tuple[Row, ...]], ...]
-    footnotes: tuple[str, ...]
+    words: Headline = _NO_HEADLINE
+    wait: Headline = _NO_HEADLINE
+    wait_range: WaitRange | None = None
+    tiles: tuple[Row, ...] = ()
+    outcomes: tuple[Segment, ...] = ()
+    stages: tuple[Bar, ...] = ()
+    models: tuple[Bar, ...] = ()
+    issues_title: str = ""
+    issues: tuple[Row, ...] = ()
+    issues_note: str = ""
+    footnotes: tuple[str, ...] = ()
 
 
 _STAGE_LABELS = {
@@ -89,6 +143,41 @@ _STAGE_LABELS = {
     "ollama_cleanup": "Ollama cleanup",
     "clipboard": "Clipboard",
 }
+# Bar order of "How sessions ended": delivered first, problems last.
+_OUTCOMES = (
+    ("success", "Delivered"),
+    ("running", "In progress"),
+    ("cancelled", "Cancelled"),
+    ("no_speech", "No speech"),
+    ("failed", "Failed"),
+    ("interrupted", "Interrupted"),
+)
+_ISSUE_LABELS = {
+    "unknown_error": "Unexpected error",
+    "capture_start_failed": "Microphone didn't start",
+    "capture_failed": "Recording failed",
+    "no_audio": "No audio captured",
+    "live_degraded": "Live transcription fell behind",
+    "live_empty": "Live text came back empty",
+    "vad_unavailable": "Speech detection unavailable",
+    "vad_error": "Speech detection failed",
+    "vad_no_segments": "No speech segments found",
+    "whisper_failed": "Whisper failed",
+    "local_cleanup_failed": "Text cleanup failed",
+    "cleanup_unavailable": "Ollama cleanup unavailable",
+    "cleanup_timeout": "Ollama cleanup timed out",
+    "cleanup_unreachable": "Ollama unreachable",
+    "cleanup_unreachable_skip": "Ollama skipped while unreachable",
+    "cleanup_request_failed": "Ollama request failed",
+    "cleanup_context_skip": "Ollama skipped: text too long",
+    "cleanup_output_rejected": "Ollama output rejected",
+    "cleanup_empty": "Ollama returned nothing",
+    "clipboard_failed": "Clipboard failed",
+}
+# Average typing speed used for the "time to type" estimate.
+_TYPING_WPM = 40
+# Keep the smallest nonzero bar visible next to much longer ones.
+_MIN_BAR_FRACTION = 0.005
 
 
 def _seconds(value):
@@ -104,11 +193,21 @@ def _percent(value):
     return "n/a" if value is None else f"{value:.0%}"
 
 
+def _minutes(value):
+    return f"{value:.0f} min" if value < 120 else f"{value / 60:.1f} h"
+
+
+def _split_unit(text):
+    """Split "0.82 s" into ("0.82", "s") so the number can be drawn larger."""
+    value, _, unit = text.rpartition(" ")
+    return (value, unit) if value else (text, "")
+
+
 def _stage_ran(value):
     return bool(value.get("success_count") or value.get("failed_count"))
 
 
-def _stage_value(value):
+def _stage_counts(value):
     counts = [
         f"{value[key]} {word}"
         for key, word in (
@@ -119,14 +218,128 @@ def _stage_value(value):
         )
         if value.get(key)
     ]
-    text = ", ".join(counts) or "no attempts"
-    if value.get("mean_seconds") is not None:
-        text += f" · {_seconds(value['mean_seconds'])} avg"
-    return text
+    return " · ".join(counts) or "no attempts"
+
+
+def _words_headline(summary):
+    words = summary.get("delivered_words") or 0
+    caption = []
+    if summary.get("captured_minutes") is not None:
+        caption.append(f"{_minutes(summary['captured_minutes'])} recorded")
+    if words:
+        caption.append(
+            f"about {_minutes(words / _TYPING_WPM)} to type at {_TYPING_WPM} wpm"
+        )
+    return Headline(
+        f"{words:,}",
+        "word" if words == 1 else "words",
+        " · ".join(caption) or "delivered to the clipboard",
+    )
+
+
+def _wait_range(latency):
+    median, p95 = latency.get("median_seconds"), latency.get("p95_seconds")
+    if median is None or p95 is None:
+        return None
+    # Leave headroom past p95 so its label never collides with the scale end.
+    scale = max(1, math.ceil(p95 * 1.2))
+    return WaitRange(median / scale, p95 / scale, f"p95 {_seconds(p95)}", f"{scale} s")
+
+
+def _outcome_segments(counts):
+    shown = [
+        (kind, label, counts[kind]) for kind, label in _OUTCOMES if counts.get(kind)
+    ]
+    total = sum(count for _, _, count in shown)
+    segments, start = [], 0
+    for kind, label, count in shown:
+        segments.append(Segment(kind, label, count, start / total, count / total))
+        start += count
+    return tuple(segments)
+
+
+def _bars(items, longest_first):
+    """Scale (label, detail, seconds, muted) items to the longest; None sorts last."""
+    longest = max((item[2] for item in items if item[2] is not None), default=0)
+    direction = -1 if longest_first else 1
+    ordered = sorted(
+        items, key=lambda item: (item[2] is None, direction * (item[2] or 0))
+    )
+    return tuple(
+        Bar(
+            label,
+            detail,
+            _seconds(seconds),
+            max(seconds / longest, _MIN_BAR_FRACTION) if seconds and longest else 0,
+            muted,
+        )
+        for label, detail, seconds, muted in ordered
+    )
+
+
+def _stage_bars(stages):
+    # Recording is the user's talking time, shown as a tile instead.
+    return _bars(
+        [
+            (
+                _STAGE_LABELS.get(name, name.replace("_", " ").capitalize()),
+                _stage_counts(value),
+                value.get("mean_seconds"),
+                # Live Whisper runs while the user talks, so it rarely adds wait.
+                name == "live_whisper",
+            )
+            for name, value in stages.items()
+            if name != "capture"
+            and (
+                _stage_ran(value)
+                or value.get("skipped_count")
+                or value.get("off_count")
+            )
+        ],
+        longest_first=True,
+    )
+
+
+def _model_bars(groups):
+    items = []
+    for group in groups:
+        label = (
+            f"{group.get('whisper_model') or 'unknown'} · "
+            f"{(group.get('whisper_device') or 'unknown').upper()}"
+        )
+        if group.get("cleanup_enabled"):
+            label += f" + {group.get('cleanup_model') or 'unknown'} cleanup"
+        sessions = group.get("sessions", 0)
+        detail = f"{sessions} session{'s' * (sessions != 1)}"
+        items.append(
+            (label, detail, group.get("latency", {}).get("median_seconds"), False)
+        )
+    return _bars(items, longest_first=False)
+
+
+def _issue_rows(summary):
+    issues = sorted(
+        (item for item in summary.get("issues", {}).items() if item[1]),
+        key=lambda item: (-item[1], item[0]),
+    )
+    rows = tuple(
+        (_ISSUE_LABELS.get(code, code.replace("_", " ").capitalize()), str(count))
+        for code, count in issues
+    )
+    recovered = summary.get("recovered_failures", 0)
+    title = f"Hiccups · {recovered} fixed automatically" if recovered else "Hiccups"
+    denominator = summary.get("fallback_denominator", 0)
+    note = (
+        f"{summary.get('fallback_count', 0)} of {denominator} transcriptions "
+        "needed the fallback path."
+        if denominator
+        else ""
+    )
+    return title, rows, note
 
 
 def _statistics_view(summary) -> StatisticsView:
-    """Turn service aggregates into labelled values without recalculating them."""
+    """Turn service aggregates into display values, sizes, and labels."""
     notices = []
     if not summary.get("storage_available", True):
         notices.append("Storage unavailable. History may be incomplete; try Refresh.")
@@ -138,94 +351,18 @@ def _statistics_view(summary) -> StatisticsView:
             if summary.get("enabled", True)
             else ("Collection is off", "Turn it on and press Save to start.")
         )
-        return StatisticsView(tuple(notices), empty, (), (), ())
+        return StatisticsView(tuple(notices), empty)
     if not summary.get("enabled", True):
         notices.append("Collection is off. Existing history is still shown.")
 
-    counts = summary.get("counts", {})
     latency = summary.get("latency", {})
-    routing = summary.get("normal_routing_counts", {})
-    tiles = (
-        (str(summary.get("sessions", 0)), "Sessions"),
-        (_percent(summary.get("success_rate")), "Success rate"),
-        (_seconds(latency.get("median_seconds")), "Median wait"),
-        (str(summary.get("delivered_words") or 0), "Words delivered"),
-    )
-    reliability = [
+    issues_title, issues, issues_note = _issue_rows(summary)
+    footnotes = [
         (
-            "Succeeded / failed",
-            f"{counts.get('success', 0)} / {counts.get('failed', 0)}",
-        ),
-        (
-            "Cancelled / no speech / interrupted",
-            (
-                f"{counts.get('cancelled', 0)} / {counts.get('no_speech', 0)} / "
-                f"{counts.get('interrupted', 0)}"
-            ),
-        ),
-        (
-            "Needed transcription fallback",
-            (
-                f"{summary.get('fallback_count', 0)} of "
-                f"{summary.get('fallback_denominator', 0)}"
-            ),
-        ),
-        ("Problems recovered automatically", str(summary.get("recovered_failures", 0))),
-        (
-            "Routed offline (empty live text / no speech found)",
-            f"{routing.get('live_empty', 0)} / {routing.get('vad_no_segments', 0)}",
-        ),
+            "Live Whisper (lighter bar) runs while you talk. Stage times overlap, "
+            "so they don't add up to the wait."
+        )
     ]
-    if summary.get("active_sessions"):
-        reliability.append(("In progress", str(summary["active_sessions"])))
-    minutes = summary.get("captured_minutes")
-    speed = (
-        (
-            "Stop to clipboard (median / p95)",
-            (
-                f"{_seconds(latency.get('median_seconds'))} / "
-                f"{_seconds(latency.get('p95_seconds'))}"
-            ),
-        ),
-        ("Average recording", _seconds(summary.get("mean_capture_seconds"))),
-        ("Total recorded", "n/a" if minutes is None else f"{minutes:.1f} min"),
-    )
-    sections = [("Reliability", tuple(reliability)), ("Speed", speed)]
-    stages = tuple(
-        (
-            _STAGE_LABELS.get(name, name.replace("_", " ").capitalize()),
-            _stage_value(value),
-        )
-        for name, value in summary.get("stages", {}).items()
-        if _stage_ran(value) or value.get("skipped_count") or value.get("off_count")
-    )
-    if stages:
-        sections.append(("Stages", stages))
-    models = []
-    for group in summary.get("model_groups", []):
-        label = (
-            f"{group.get('whisper_model') or 'unknown'} · "
-            f"{(group.get('whisper_device') or 'unknown').upper()}"
-        )
-        if group.get("cleanup_enabled"):
-            cleanup = group.get("cleanup_model")
-            label += f" + {cleanup or 'unknown'} cleanup"
-        sessions = group.get("sessions", 0)
-        median = _seconds(group.get("latency", {}).get("median_seconds"))
-        models.append(
-            (label, f"{sessions} session{'s' * (sessions != 1)} · {median} median")
-        )
-    cleanup_groups = [g for g in summary.get("cleanup_groups", []) if _stage_ran(g)]
-    # One cleanup model is already covered by the Ollama cleanup stage row.
-    if len(cleanup_groups) > 1:
-        models.extend(
-            (f"{group.get('model') or 'unknown'} cleanup", _stage_value(group))
-            for group in cleanup_groups
-        )
-    if models:
-        sections.append(("Models", tuple(models)))
-
-    footnotes = ["Stage times overlap, so they don't add up to the wait."]
     if latency.get("small_sample"):
         footnotes.insert(
             0,
@@ -233,7 +370,26 @@ def _statistics_view(summary) -> StatisticsView:
             "so speed numbers may swing.",
         )
     return StatisticsView(
-        tuple(notices), None, tiles, tuple(sections), tuple(footnotes)
+        tuple(notices),
+        None,
+        words=_words_headline(summary),
+        wait=Headline(
+            *_split_unit(_seconds(latency.get("median_seconds"))),
+            "typical wait, stop to clipboard",
+        ),
+        wait_range=_wait_range(latency),
+        tiles=(
+            (_percent(summary.get("success_rate")), "success rate"),
+            (str(summary.get("sessions", 0)), "sessions"),
+            (_seconds(summary.get("mean_capture_seconds")), "average recording"),
+        ),
+        outcomes=_outcome_segments(summary.get("counts", {})),
+        stages=_stage_bars(summary.get("stages", {})),
+        models=_model_bars(summary.get("model_groups", [])),
+        issues_title=issues_title,
+        issues=issues,
+        issues_note=issues_note,
+        footnotes=tuple(footnotes),
     )
 
 
@@ -281,6 +437,212 @@ _DANGER_BUTTON: dict[str, Any] = {
     "text_color": ("#B03A2E", "#FF8A80"),
     "hover_color": ("#F6D5D1", "#4A2323"),
 }
+
+# Statistics charts: (light, dark) pairs, drawn with placed frames so they
+# follow CustomTkinter's DPI scaling and appearance mode.
+_STAT_CARD = ("gray80", "gray22")
+_STAT_TRACK = ("gray68", "gray30")
+_STAT_BAR = ("#2F6FC4", "#4A8FE7")
+_STAT_BAR_MUTED = ("#9DBDE8", "#2E4D78")
+_OUTCOME_COLORS = {
+    "success": ("#2E9E5B", "#2FBF71"),
+    "running": _STAT_BAR,
+    "cancelled": ("gray55", "gray45"),
+    "no_speech": ("gray70", "gray33"),
+    "failed": ("#C0392B", "#E5534B"),
+    "interrupted": ("#C77700", "#F0A500"),
+}
+
+
+def _stat_card(parent, title=""):
+    card = ctk.CTkFrame(parent, fg_color=_STAT_CARD, corner_radius=8)
+    card.grid_columnconfigure(0, weight=1)
+    if title:
+        ctk.CTkLabel(
+            card,
+            text=title.upper(),
+            anchor="w",
+            text_color=_MUTED_TEXT,
+            font=ctk.CTkFont(size=12, weight="bold"),
+        ).grid(row=0, column=0, sticky="w", padx=14, pady=(10, 0))
+    return card
+
+
+def _headline_card(parent, headline: Headline):
+    card = _stat_card(parent)
+    number = ctk.CTkFrame(card, fg_color="transparent")
+    number.grid(row=0, column=0, sticky="w", padx=14, pady=(10, 0))
+    ctk.CTkLabel(
+        number, text=headline.value, font=ctk.CTkFont(size=40, weight="bold")
+    ).grid(row=0, column=0, sticky="s")
+    ctk.CTkLabel(
+        number,
+        text=headline.unit,
+        text_color=_MUTED_TEXT,
+        font=ctk.CTkFont(size=18, weight="bold"),
+    ).grid(row=0, column=1, sticky="s", padx=(6, 0), pady=(0, 7))
+    ctk.CTkLabel(
+        card,
+        text=headline.caption,
+        anchor="w",
+        justify="left",
+        text_color=_MUTED_TEXT,
+        wraplength=300,
+    ).grid(row=1, column=0, sticky="w", padx=14, pady=(0, 12))
+    return card
+
+
+def _tile_card(parent, value, label):
+    card = _stat_card(parent)
+    ctk.CTkLabel(
+        card, text=value, anchor="w", font=ctk.CTkFont(size=24, weight="bold")
+    ).grid(row=0, column=0, sticky="w", padx=14, pady=(10, 0))
+    ctk.CTkLabel(card, text=label, anchor="w", text_color=_MUTED_TEXT).grid(
+        row=1, column=0, sticky="w", padx=14, pady=(0, 10)
+    )
+    return card
+
+
+def _wait_card(parent, headline: Headline, wait: WaitRange | None):
+    """Wait headline with the median dot and p95 marker on a track below it."""
+    card = _headline_card(parent, headline)
+    if wait is None:
+        return card
+    strip = ctk.CTkFrame(card, fg_color="transparent", height=18)
+    strip.grid(row=2, column=0, sticky="ew", padx=14)
+    ctk.CTkFrame(strip, fg_color=_STAT_TRACK, height=4, corner_radius=2).place(
+        relx=0, rely=0.5, relwidth=1, anchor="w"
+    )
+    ctk.CTkFrame(strip, fg_color=_STAT_BAR_MUTED, height=8, corner_radius=4).place(
+        relx=wait.median_fraction,
+        rely=0.5,
+        relwidth=wait.p95_fraction - wait.median_fraction,
+        anchor="w",
+    )
+    for fraction, size in ((wait.p95_fraction, 10), (wait.median_fraction, 16)):
+        ctk.CTkFrame(
+            strip, fg_color=_STAT_BAR, width=size, height=size, corner_radius=size // 2
+        ).place(relx=fraction, rely=0.5, anchor="center")
+    ticks = ctk.CTkFrame(card, fg_color="transparent", height=18)
+    ticks.grid(row=3, column=0, sticky="ew", padx=14, pady=(0, 10))
+    for text, fraction, anchor in (
+        ("0 s", 0, "nw"),
+        (wait.p95, wait.p95_fraction, "n"),
+        (wait.scale, 1, "ne"),
+    ):
+        ctk.CTkLabel(
+            ticks,
+            text=text,
+            height=16,
+            text_color=_MUTED_TEXT,
+            font=ctk.CTkFont(size=11),
+        ).place(relx=fraction, rely=0, anchor=anchor)
+    return card
+
+
+def _outcome_card(parent, segments: tuple[Segment, ...]):
+    card = _stat_card(parent, "How sessions ended")
+    strip = ctk.CTkFrame(card, fg_color="transparent", height=22)
+    strip.grid(row=1, column=0, sticky="ew", padx=14, pady=(8, 6))
+    for segment in segments:
+        # A card-colored border leaves a thin gap between neighbouring slices.
+        ctk.CTkFrame(
+            strip,
+            fg_color=_OUTCOME_COLORS[segment.kind],
+            corner_radius=0,
+            border_width=1,
+            border_color=_STAT_CARD,
+        ).place(relx=segment.start, rely=0, relwidth=segment.share, relheight=1)
+    legend = ctk.CTkFrame(card, fg_color="transparent")
+    legend.grid(row=2, column=0, sticky="w", padx=14, pady=(0, 10))
+    for index, segment in enumerate(segments):
+        item = ctk.CTkFrame(legend, fg_color="transparent")
+        item.grid(row=index // 5, column=index % 5, sticky="w", padx=(0, 14))
+        ctk.CTkFrame(
+            item,
+            width=10,
+            height=10,
+            corner_radius=2,
+            fg_color=_OUTCOME_COLORS[segment.kind],
+        ).grid(row=0, column=0, padx=(0, 6))
+        ctk.CTkLabel(item, text=segment.label, height=20, text_color=_MUTED_TEXT).grid(
+            row=0, column=1
+        )
+        ctk.CTkLabel(
+            item, text=str(segment.count), height=20, font=ctk.CTkFont(weight="bold")
+        ).grid(row=0, column=2, padx=(4, 0))
+    return card
+
+
+def _bar_card(parent, title, bars: tuple[Bar, ...], label_width):
+    card = _stat_card(parent, title)
+    rows = ctk.CTkFrame(card, fg_color="transparent")
+    rows.grid(row=1, column=0, sticky="ew", padx=14, pady=(6, 12))
+    rows.grid_columnconfigure(1, weight=1)
+    for index, bar in enumerate(bars):
+        text = ctk.CTkFrame(rows, fg_color="transparent")
+        text.grid(row=index, column=0, sticky="w", pady=3)
+        ctk.CTkLabel(
+            text,
+            text=bar.label,
+            height=18,
+            anchor="w",
+            justify="left",
+            wraplength=label_width,
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(
+            text,
+            text=bar.detail,
+            height=14,
+            anchor="w",
+            text_color=_MUTED_TEXT,
+            font=ctk.CTkFont(size=11),
+        ).grid(row=1, column=0, sticky="w")
+        track = ctk.CTkFrame(rows, fg_color="transparent", height=14)
+        track.grid(row=index, column=1, sticky="ew", padx=10)
+        if bar.fraction:
+            ctk.CTkFrame(
+                track,
+                fg_color=_STAT_BAR_MUTED if bar.muted else _STAT_BAR,
+                corner_radius=3,
+            ).place(relx=0, rely=0, relwidth=bar.fraction, relheight=1)
+        ctk.CTkLabel(
+            rows, text=bar.value, anchor="e", font=ctk.CTkFont(weight="bold")
+        ).grid(row=index, column=2, sticky="e")
+    return card
+
+
+def _issues_card(parent, view: StatisticsView):
+    card = _stat_card(parent, view.issues_title)
+    rows = ctk.CTkFrame(card, fg_color="transparent")
+    rows.grid(
+        row=1, column=0, sticky="ew", padx=14, pady=(6, 4 if view.issues_note else 12)
+    )
+    rows.grid_columnconfigure(0, weight=1)
+    for index, (label, count) in enumerate(view.issues):
+        ctk.CTkLabel(rows, text=label, height=24, anchor="w").grid(
+            row=index, column=0, sticky="w"
+        )
+        ctk.CTkLabel(rows, text=count, height=24, font=ctk.CTkFont(weight="bold")).grid(
+            row=index, column=1, sticky="e"
+        )
+    if not view.issues:
+        ctk.CTkLabel(rows, text="No problems recorded.", text_color=_MUTED_TEXT).grid(
+            row=0, column=0, sticky="w"
+        )
+    if view.issues_note:
+        ctk.CTkLabel(
+            card,
+            text=view.issues_note,
+            anchor="w",
+            justify="left",
+            text_color=_MUTED_TEXT,
+            font=ctk.CTkFont(size=11),
+            wraplength=280,
+        ).grid(row=2, column=0, sticky="w", padx=14, pady=(0, 12))
+    return card
+
+
 _INVALID_RESTART_COMPARE_VALUE = object()
 _APP_DISPLAY_NAME = "murmur"
 _SETTINGS_TITLE = "murmur settings"
@@ -1632,42 +1994,51 @@ class SettingsWindow:
             )
             return
 
-        tiles = ctk.CTkFrame(body, fg_color="transparent")
-        tiles.grid(row=row, column=0, sticky="ew", pady=(8, 4))
-        for column, (value, label) in enumerate(view.tiles):
-            tiles.grid_columnconfigure(column, weight=1, uniform="tile")
-            tile = ctk.CTkFrame(tiles, fg_color=("gray80", "gray22"), corner_radius=8)
-            tile.grid(
-                row=0, column=column, sticky="ew", padx=(0 if column == 0 else 8, 0)
+        # Each layout row is a list of (card builder, relative column width).
+        layout = [
+            [
+                (partial(_headline_card, headline=view.words), 6),
+                (partial(_wait_card, headline=view.wait, wait=view.wait_range), 5),
+            ],
+            [(partial(_tile_card, value=v, label=lbl), 1) for v, lbl in view.tiles],
+        ]
+        if view.outcomes:
+            layout.append([(partial(_outcome_card, segments=view.outcomes), 1)])
+        if view.stages:
+            title = "Where processing time goes (average per session)"
+            layout.append(
+                [
+                    (
+                        partial(
+                            _bar_card, title=title, bars=view.stages, label_width=180
+                        ),
+                        1,
+                    )
+                ]
             )
-            ctk.CTkLabel(
-                tile, text=value, anchor="w", font=ctk.CTkFont(size=22, weight="bold")
-            ).grid(row=0, column=0, sticky="w", padx=12, pady=(10, 0))
-            ctk.CTkLabel(tile, text=label, anchor="w", text_color=_MUTED_TEXT).grid(
-                row=1, column=0, sticky="w", padx=12, pady=(0, 10)
-            )
-        row += 1
-
-        for title, rows in view.sections:
-            ctk.CTkLabel(
-                body,
-                text=title.upper(),
-                anchor="w",
-                text_color=_MUTED_TEXT,
-                font=ctk.CTkFont(size=12, weight="bold"),
-            ).grid(row=row, column=0, sticky="w", pady=(14, 2))
-            row += 1
-            for label, value in rows:
-                line = ctk.CTkFrame(body, fg_color="transparent")
-                line.grid(row=row, column=0, sticky="ew")
-                line.grid_columnconfigure(0, weight=1)
-                ctk.CTkLabel(line, text=label, anchor="w").grid(
-                    row=0, column=0, sticky="w"
+        layout.append(
+            [
+                (
+                    partial(
+                        _bar_card,
+                        title="Wait by setup (median)",
+                        bars=view.models,
+                        label_width=150,
+                    ),
+                    1,
+                ),
+                (partial(_issues_card, view=view), 1),
+            ]
+        )
+        for cards in layout:
+            frame = ctk.CTkFrame(body, fg_color="transparent")
+            frame.grid(row=row, column=0, sticky="ew", pady=(12 if row else 8, 0))
+            for column, (build, weight) in enumerate(cards):
+                frame.grid_columnconfigure(column, weight=weight, uniform="stat")
+                build(frame).grid(
+                    row=0, column=column, sticky="nsew", padx=(12 if column else 0, 0)
                 )
-                ctk.CTkLabel(
-                    line, text=value, anchor="e", font=ctk.CTkFont(weight="bold")
-                ).grid(row=0, column=1, sticky="e", padx=(16, 0))
-                row += 1
+            row += 1
         for note in view.footnotes:
             ctk.CTkLabel(
                 body,
@@ -1677,7 +2048,7 @@ class SettingsWindow:
                 text_color=_MUTED_TEXT,
                 font=ctk.CTkFont(size=12),
                 wraplength=600,
-            ).grid(row=row, column=0, sticky="w", pady=(8 if row else 0, 0))
+            ).grid(row=row, column=0, sticky="w", pady=(8, 0))
             row += 1
 
     def _statistics_request(self, operation, path=None):
