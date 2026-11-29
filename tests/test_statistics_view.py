@@ -105,6 +105,10 @@ def test_view_preserves_zero_unknown_and_separate_contexts():
     assert view.issues == ()
     assert view.issues_note == "0 of 1 transcriptions needed the fallback path."
     assert len(view.footnotes) == 2  # Small-sample warning plus timing guidance.
+    # No Live Whisper bar, so the footnote doesn't mention a lighter bar.
+    assert (
+        view.footnotes[-1] == "Stage times overlap, so they don't add up to the wait."
+    )
 
 
 def test_view_sizes_charts_and_labels_issues():
@@ -134,6 +138,7 @@ def test_view_sizes_charts_and_labels_issues():
                 },
             ],
             "issues": {"live_empty": 1, "cleanup_timeout": 3, "new_code": 2},
+            "normal_routing_counts": {"live_empty": 1, "vad_no_segments": 0},
             "recovered_failures": 3,
         }
     )
@@ -155,11 +160,10 @@ def test_view_sizes_charts_and_labels_issues():
         ("slow", 1),
     ]
     assert view.issues_title == "Hiccups · 3 fixed automatically"
-    assert view.issues == (
-        ("Ollama cleanup timed out", "3"),
-        ("New code", "2"),
-        ("Live text came back empty", "1"),
-    )
+    # Normal routing is reported as a note, not listed as a problem.
+    assert view.issues == (("Ollama cleanup timed out", "3"), ("New code", "2"))
+    assert view.issues_note == "Routed offline as normal: 1 with empty live text."
+    assert view.footnotes[-1].startswith("Live Whisper (lighter bar)")
 
 
 @pytest.mark.parametrize(

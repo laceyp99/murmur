@@ -255,7 +255,8 @@ percentile. Charts below show how sessions ended, the average time of each
 processing stage, and median wait for each Whisper model, device, and cleanup
 setup with its session count. A problems card lists issue counts, how many
 were recovered automatically, and how often transcription needed the fallback
-path.
+path. Normal offline routing (empty live text or no speech segments) is noted
+separately in that card rather than listed as a problem.
 
 The "time to type" figure next to words delivered is an estimate that assumes
 typing at 40 words per minute. Recording time is shown as an average rather

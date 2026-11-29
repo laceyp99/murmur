@@ -156,12 +156,9 @@ _ISSUE_LABELS = {
     "unknown_error": "Unexpected error",
     "capture_start_failed": "Microphone didn't start",
     "capture_failed": "Recording failed",
-    "no_audio": "No audio captured",
     "live_degraded": "Live transcription fell behind",
-    "live_empty": "Live text came back empty",
     "vad_unavailable": "Speech detection unavailable",
     "vad_error": "Speech detection failed",
-    "vad_no_segments": "No speech segments found",
     "whisper_failed": "Whisper failed",
     "local_cleanup_failed": "Text cleanup failed",
     "cleanup_unavailable": "Ollama cleanup unavailable",
@@ -174,6 +171,9 @@ _ISSUE_LABELS = {
     "cleanup_empty": "Ollama returned nothing",
     "clipboard_failed": "Clipboard failed",
 }
+# Codes main.py records only as category="routing": normal paths, not problems.
+# The session outcome or normal_routing_counts already reports them.
+_ROUTING_CODES = frozenset({"no_audio", "live_empty", "vad_no_segments"})
 # Average typing speed used for the "time to type" estimate.
 _TYPING_WPM = 40
 # Keep the smallest nonzero bar visible next to much longer ones.
@@ -319,7 +319,11 @@ def _model_bars(groups):
 
 def _issue_rows(summary):
     issues = sorted(
-        (item for item in summary.get("issues", {}).items() if item[1]),
+        (
+            (code, count)
+            for code, count in summary.get("issues", {}).items()
+            if count and code not in _ROUTING_CODES
+        ),
         key=lambda item: (-item[1], item[0]),
     )
     rows = tuple(
@@ -328,14 +332,25 @@ def _issue_rows(summary):
     )
     recovered = summary.get("recovered_failures", 0)
     title = f"Hiccups · {recovered} fixed automatically" if recovered else "Hiccups"
+    notes = []
     denominator = summary.get("fallback_denominator", 0)
-    note = (
-        f"{summary.get('fallback_count', 0)} of {denominator} transcriptions "
-        "needed the fallback path."
-        if denominator
-        else ""
-    )
-    return title, rows, note
+    if denominator:
+        notes.append(
+            f"{summary.get('fallback_count', 0)} of {denominator} transcriptions "
+            "needed the fallback path."
+        )
+    routing = summary.get("normal_routing_counts", {})
+    routed = [
+        f"{routing[code]} {text}"
+        for code, text in (
+            ("live_empty", "with empty live text"),
+            ("vad_no_segments", "with no speech segments"),
+        )
+        if routing.get(code)
+    ]
+    if routed:
+        notes.append(f"Routed offline as normal: {', '.join(routed)}.")
+    return title, rows, "\n".join(notes)
 
 
 def _statistics_view(summary) -> StatisticsView:
@@ -357,12 +372,10 @@ def _statistics_view(summary) -> StatisticsView:
 
     latency = summary.get("latency", {})
     issues_title, issues, issues_note = _issue_rows(summary)
-    footnotes = [
-        (
-            "Live Whisper (lighter bar) runs while you talk. Stage times overlap, "
-            "so they don't add up to the wait."
-        )
-    ]
+    stages = _stage_bars(summary.get("stages", {}))
+    footnotes = ["Stage times overlap, so they don't add up to the wait."]
+    if any(bar.muted for bar in stages):
+        footnotes[0] = "Live Whisper (lighter bar) runs while you talk. " + footnotes[0]
     if latency.get("small_sample"):
         footnotes.insert(
             0,
@@ -384,7 +397,7 @@ def _statistics_view(summary) -> StatisticsView:
             (_seconds(summary.get("mean_capture_seconds")), "average recording"),
         ),
         outcomes=_outcome_segments(summary.get("counts", {})),
-        stages=_stage_bars(summary.get("stages", {})),
+        stages=stages,
         models=_model_bars(summary.get("model_groups", [])),
         issues_title=issues_title,
         issues=issues,
@@ -527,7 +540,8 @@ def _wait_card(parent, headline: Headline, wait: WaitRange | None):
     ticks.grid(row=3, column=0, sticky="ew", padx=14, pady=(0, 10))
     for text, fraction, anchor in (
         ("0 s", 0, "nw"),
-        (wait.p95, wait.p95_fraction, "n"),
+        # Grow the p95 label away from the nearer end label so they never overlap.
+        (wait.p95, wait.p95_fraction, "nw" if wait.p95_fraction < 0.5 else "ne"),
         (wait.scale, 1, "ne"),
     ):
         ctk.CTkLabel(
