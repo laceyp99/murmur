@@ -1092,6 +1092,39 @@ def test_save_rejects_non_numeric_setting_and_restores_persisted_value(monkeypat
     assert error_calls[0][1] == {"parent": window.root}
 
 
+def test_invalid_form_does_not_ask_for_logging_consent(monkeypatch):
+    config = FakeConfig()
+    consent_prompts = []
+    error_calls = []
+
+    monkeypatch.setattr(settings_module, "is_hotkey_valid", lambda value: True)
+    monkeypatch.setattr(
+        settings_module,
+        "messagebox",
+        SimpleNamespace(
+            askyesno=lambda *args, **kwargs: consent_prompts.append(args) or True,
+            showinfo=lambda *args, **kwargs: None,
+            showerror=lambda *args, **kwargs: error_calls.append(args),
+        ),
+    )
+
+    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
+    window.config = config
+    window.logger = FakeLogger()
+    window.hotkey_var = FakeValue("ctrl+alt+space")
+    window.lang_var = FakeValue("")
+    window.logging_var = FakeValue(True)
+    window.numeric_vars = make_numeric_vars(max_recording_duration="abc")
+    window.root = SimpleNamespace(destroy=lambda: None)
+
+    window._save()
+
+    assert len(error_calls) == 1
+    assert consent_prompts == []
+    assert window.logging_var.get() is True
+    assert config.set_calls == []
+
+
 def test_save_rejects_non_finite_numeric_setting(monkeypatch):
     config = FakeConfig()
     config.max_recording_duration = 450

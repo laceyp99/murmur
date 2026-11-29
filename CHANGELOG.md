@@ -7,6 +7,11 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+### Changed
+
+- Saving settings now asks to confirm training-data logging only after every
+  other field is valid, so fixing a form error no longer asks for consent twice.
+
 ## [0.2.1] - 2026-11-29
 
 ### Fixed

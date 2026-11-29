@@ -409,6 +409,16 @@ def _restart_compare_value(value, setting):
     return normalize_value(value, setting)
 
 
+def _is_whisper_language(lang):
+    """Return whether lang is a Whisper language code or name, ignoring case."""
+    from whisper.tokenizer import LANGUAGES
+
+    valid_languages = {code.lower() for code in LANGUAGES} | {
+        name.lower() for name in LANGUAGES.values()
+    }
+    return lang.lower() in valid_languages
+
+
 def _slider_number_of_steps(setting):
     if (
         setting.step is None
@@ -1826,6 +1836,57 @@ class SettingsWindow:
             )
 
     def _save(self):
+        updated_values = self._collect_settings()
+        if updated_values is None:
+            return
+        new_logging = updated_values["enable_logging"]
+        if not self._confirm_logging_change(new_logging):
+            return
+
+        restart_settings = self._changed_restart_settings(updated_values)
+        if self.config.enable_logging != new_logging:
+            updated_values["logging_consent_updated_at"] = (
+                datetime.now().astimezone().isoformat()
+            )
+            updated_values["logging_consent_source"] = "settings"
+
+        old_overlay_enabled = self.config.show_recording_overlay
+        if not self._apply_settings(updated_values):
+            return
+
+        if "enable_statistics" in updated_values:
+            try:
+                get_usage_stats().set_enabled(updated_values["enable_statistics"])
+            except Exception:
+                messagebox.showwarning(
+                    _APP_DISPLAY_NAME,
+                    "Settings saved, but statistics collection could not be updated. "
+                    "Restart murmur to apply this setting.",
+                    parent=self.root,
+                )
+
+        if old_overlay_enabled and not updated_values["show_recording_overlay"]:
+            close_overlay()
+
+        self.logger.set_enabled(new_logging)
+
+        if restart_settings:
+            messagebox.showinfo(
+                _APP_DISPLAY_NAME,
+                "Settings saved. Restart murmur for these changes to fully apply: "
+                + ", ".join(restart_settings),
+                parent=self.root,
+            )
+        else:
+            messagebox.showinfo(
+                _APP_DISPLAY_NAME,
+                "Settings saved.",
+                parent=self.root,
+            )
+        self._close()
+
+    def _collect_settings(self) -> dict[str, Any] | None:
+        """Return validated form values, or None after showing the first error."""
         new_hotkey = self.hotkey_var.get().strip()
         if not is_hotkey_valid(new_hotkey):
             messagebox.showerror(
@@ -1833,43 +1894,23 @@ class SettingsWindow:
                 "Please enter a valid hotkey before saving settings.",
                 parent=self.root,
             )
-            return
+            return None
 
         lang = normalize_value(
             self.lang_var.get(),
             SETTINGS_BY_KEY["language"],
         )
-        if lang is not None:
-            from whisper.tokenizer import LANGUAGES
-
-            normalized_lang = lang.lower()
-            valid_languages = {code.lower() for code in LANGUAGES} | {
-                name.lower() for name in LANGUAGES.values()
-            }
-            if normalized_lang not in valid_languages:
-                messagebox.showerror(
-                    _APP_DISPLAY_NAME,
-                    "Please enter a valid Whisper language code or name for Language.",
-                    parent=self.root,
-                )
-                return
-
-        previous_logging = self.config.enable_logging
-        new_logging = self.logging_var.get()
-
-        if new_logging and not previous_logging:
-            confirmed = messagebox.askyesno(
-                "Enable training data logging",
-                "Enabling this stores raw WAV audio and transcript text locally under the training data folder. Do you want to enable it?",
+        if lang is not None and not _is_whisper_language(lang):
+            messagebox.showerror(
+                _APP_DISPLAY_NAME,
+                "Please enter a valid Whisper language code or name for Language.",
                 parent=self.root,
             )
-            if not confirmed:
-                self.logging_var.set(False)
-                return
+            return None
 
         numeric_values = self._collect_numeric_values()
         if numeric_values is None:
-            return
+            return None
 
         new_ollama_enabled = self.ollama_enabled_var.get()
         new_ollama_endpoint = self.ollama_endpoint_var.get().strip()
@@ -1882,10 +1923,8 @@ class SettingsWindow:
                 "Please enter an Ollama endpoint and model before enabling cleanup.",
                 parent=self.root,
             )
-            return
+            return None
 
-        old_overlay_enabled = self.config.show_recording_overlay
-        new_autostart = self.autostart_var.get()
         updated_values: dict[str, Any] = {
             "hotkey": new_hotkey,
             "model": normalize_value(self.model_var.get(), SETTINGS_BY_KEY["model"]),
@@ -1896,8 +1935,8 @@ class SettingsWindow:
             "language": lang,
             "enable_notifications": self.notify_var.get(),
             "show_recording_overlay": self.overlay_var.get(),
-            "enable_logging": new_logging,
-            "start_with_windows": new_autostart,
+            "enable_logging": self.logging_var.get(),
+            "start_with_windows": self.autostart_var.get(),
             "pause_media_while_recording": self.pause_media_var.get(),
             "keep_microphone_ready": self.keep_microphone_ready_var.get(),
             "ollama_enabled": new_ollama_enabled,
@@ -1909,15 +1948,30 @@ class SettingsWindow:
         statistics_var = getattr(self, "statistics_var", None)
         if statistics_var is not None:
             updated_values["enable_statistics"] = statistics_var.get()
+        return updated_values
 
-        restart_settings = self._changed_restart_settings(updated_values)
+    def _confirm_logging_change(self, new_logging):
+        """Ask before turning on training data logging; False cancels the save.
 
-        if previous_logging != new_logging:
-            updated_values["logging_consent_updated_at"] = (
-                datetime.now().astimezone().isoformat()
-            )
-            updated_values["logging_consent_source"] = "settings"
+        This runs after validation so a form error never asks for consent twice.
+        """
+        if not new_logging or self.config.enable_logging:
+            return True
+        confirmed = messagebox.askyesno(
+            "Enable training data logging",
+            "Enabling this stores raw WAV audio and transcript text locally under the training data folder. Do you want to enable it?",
+            parent=self.root,
+        )
+        if not confirmed:
+            self.logging_var.set(False)
+        return confirmed
 
+    def _apply_settings(self, updated_values):
+        """Write autostart, then config, rolling autostart back if config fails.
+
+        Returns False after showing an error, with settings left unsaved.
+        """
+        new_autostart = updated_values["start_with_windows"]
         try:
             previous_autostart = is_autostart_enabled()
         except OSError as exc:
@@ -1926,7 +1980,7 @@ class SettingsWindow:
                 f"Settings were not saved. Could not check Start with Windows: {exc}",
                 parent=self.root,
             )
-            return
+            return False
 
         # Reconcile even an unchanged choice, including stale disabled entries.
         autostart_needs_write = new_autostart or previous_autostart
@@ -1941,7 +1995,7 @@ class SettingsWindow:
                 "The switch now shows the current Windows startup state.",
                 parent=self.root,
             )
-            return
+            return False
 
         try:
             self.config.update(updated_values)
@@ -1961,38 +2015,8 @@ class SettingsWindow:
                 f"Failed to save settings: {exc}.{rollback_error}",
                 parent=self.root,
             )
-            return
-
-        if statistics_var is not None:
-            try:
-                get_usage_stats().set_enabled(updated_values["enable_statistics"])
-            except Exception:
-                messagebox.showwarning(
-                    _APP_DISPLAY_NAME,
-                    "Settings saved, but statistics collection could not be updated. "
-                    "Restart murmur to apply this setting.",
-                    parent=self.root,
-                )
-
-        if old_overlay_enabled and not self.overlay_var.get():
-            close_overlay()
-
-        self.logger.set_enabled(new_logging)
-
-        if restart_settings:
-            messagebox.showinfo(
-                _APP_DISPLAY_NAME,
-                "Settings saved. Restart murmur for these changes to fully apply: "
-                + ", ".join(restart_settings),
-                parent=self.root,
-            )
-        else:
-            messagebox.showinfo(
-                _APP_DISPLAY_NAME,
-                "Settings saved.",
-                parent=self.root,
-            )
-        self._close()
+            return False
+        return True
 
     def is_open(self):
         try:
