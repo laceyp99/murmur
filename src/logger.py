@@ -5,6 +5,7 @@ Logs audio recordings and transcriptions for fine-tuning datasets.
 
 import json
 import shutil
+import threading
 import wave
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -61,6 +62,9 @@ class DataLogger:
         self.metadata_file = self.log_dir / "transcriptions.jsonl"
 
         self._enabled = self.config.enable_logging
+        # Shared by log(), set_enabled(), and purge_all() so a write that passed
+        # the enabled check finishes before a disable or purge returns.
+        self._lock = threading.Lock()
 
     def log(
         self,
@@ -86,46 +90,47 @@ class DataLogger:
         Returns:
             TranscriptionLog entry if successful, None otherwise
         """
-        if not self._enabled:
-            return None
-
         if not transcription.strip():
             return None
 
-        cleanup_version = CLEANUP_VERSION if cleanup_status != "off" else None
+        with self._lock:
+            if not self._enabled:
+                return None
 
-        try:
-            self.audio_dir.mkdir(parents=True, exist_ok=True)
+            cleanup_version = CLEANUP_VERSION if cleanup_status != "off" else None
 
-            # Generate timestamp-based filename
-            timestamp = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S_%f")
-            audio_filename = f"{timestamp}.wav"
-            audio_path = self.audio_dir / audio_filename
+            try:
+                self.audio_dir.mkdir(parents=True, exist_ok=True)
 
-            # Save audio as WAV
-            self._save_wav(audio_path, audio_data)
+                # Generate timestamp-based filename
+                timestamp = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S_%f")
+                audio_filename = f"{timestamp}.wav"
+                audio_path = self.audio_dir / audio_filename
 
-            # Create log entry
-            log_entry = TranscriptionLog(
-                session_id=session_id,
-                audio_file=audio_filename,
-                cleanup_input=cleanup_input,
-                transcription=transcription,
-                cleanup_status=cleanup_status,
-                cleanup_model=cleanup_model,
-                cleanup_version=cleanup_version,
-            )
+                # Save audio as WAV
+                self._save_wav(audio_path, audio_data)
 
-            # Append to JSONL file
-            with self.metadata_file.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(asdict(log_entry), ensure_ascii=False) + "\n")
+                # Create log entry
+                log_entry = TranscriptionLog(
+                    session_id=session_id,
+                    audio_file=audio_filename,
+                    cleanup_input=cleanup_input,
+                    transcription=transcription,
+                    cleanup_status=cleanup_status,
+                    cleanup_model=cleanup_model,
+                    cleanup_version=cleanup_version,
+                )
 
-            print(f"Logged to {audio_filename}")
-            return log_entry
+                # Append to JSONL file
+                with self.metadata_file.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(asdict(log_entry), ensure_ascii=False) + "\n")
 
-        except Exception as e:
-            print(f"Warning: Failed to log data: {e}")
-            return None
+                print(f"Logged to {audio_filename}")
+                return log_entry
+
+            except Exception as e:
+                print(f"Warning: Failed to log data: {e}")
+                return None
 
     def _save_wav(self, path: Path, audio_data: AudioData) -> None:
         """Save audio data as a WAV file."""
@@ -143,31 +148,36 @@ class DataLogger:
         return self._enabled
 
     def set_enabled(self, enabled: bool) -> None:
-        """Enable or disable logging."""
-        self._enabled = enabled
+        """Enable or disable logging, waiting for any in-progress write."""
+        with self._lock:
+            self._enabled = enabled
 
     def get_log_directory(self) -> Path:
         """Get the logging directory path."""
         return self.log_dir
 
     def purge_all(self) -> int:
-        """Delete all logged training data and return the number of files removed."""
-        removed_files = 0
+        """Delete all logged training data and return the number of files removed.
 
-        if self.audio_dir.exists():
-            removed_files += sum(
-                1 for path in self.audio_dir.rglob("*") if path.is_file()
-            )
-            shutil.rmtree(self.audio_dir)
+        Waits for any in-progress write, so that write is deleted too.
+        """
+        with self._lock:
+            removed_files = 0
 
-        if self.metadata_file.exists():
-            self.metadata_file.unlink()
-            removed_files += 1
+            if self.audio_dir.exists():
+                removed_files += sum(
+                    1 for path in self.audio_dir.rglob("*") if path.is_file()
+                )
+                shutil.rmtree(self.audio_dir)
 
-        if self.log_dir.exists() and not any(self.log_dir.iterdir()):
-            self.log_dir.rmdir()
+            if self.metadata_file.exists():
+                self.metadata_file.unlink()
+                removed_files += 1
 
-        return removed_files
+            if self.log_dir.exists() and not any(self.log_dir.iterdir()):
+                self.log_dir.rmdir()
+
+            return removed_files
 
     def get_storage_summary(self) -> TrainingDataStorageSummary:
         """Return file count and total bytes for existing logged training data."""

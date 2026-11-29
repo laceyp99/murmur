@@ -1,4 +1,5 @@
 import json
+import threading
 
 import numpy as np
 
@@ -94,3 +95,60 @@ def test_storage_summary_counts_existing_logged_files_without_creating_dir(
 
     assert summary.file_count == 2
     assert summary.total_bytes == 7
+
+
+def start_blocked_log(data_logger):
+    """Start a log() call that pauses after writing its WAV, past the enabled check."""
+    wav_written = threading.Event()
+    release = threading.Event()
+    save_wav = data_logger._save_wav
+
+    def blocking_save_wav(path, audio_data):
+        save_wav(path, audio_data)
+        wav_written.set()
+        assert release.wait(timeout=5)
+
+    data_logger._save_wav = blocking_save_wav
+    log_thread = threading.Thread(
+        target=data_logger.log, args=(make_audio_data(), "Hello.")
+    )
+    log_thread.start()
+    assert wav_written.wait(timeout=5)
+    return log_thread, release
+
+
+def run_while_log_blocked(data_logger, action):
+    log_thread, release = start_blocked_log(data_logger)
+    action_thread = threading.Thread(target=action)
+    action_thread.start()
+
+    action_thread.join(timeout=0.2)
+    assert action_thread.is_alive(), "action returned while a write was in progress"
+
+    release.set()
+    log_thread.join(timeout=5)
+    action_thread.join(timeout=5)
+    assert not log_thread.is_alive()
+    assert not action_thread.is_alive()
+
+
+def test_purge_waits_for_in_progress_log_and_deletes_it(monkeypatch, tmp_path):
+    monkeypatch.setattr(logger_module, "get_config", lambda: FakeConfig())
+    log_dir = tmp_path / "training_data"
+    data_logger = DataLogger(log_dir=log_dir)
+
+    run_while_log_blocked(data_logger, data_logger.purge_all)
+
+    assert not log_dir.exists()
+
+
+def test_disable_waits_for_in_progress_log_and_blocks_later_logs(monkeypatch, tmp_path):
+    monkeypatch.setattr(logger_module, "get_config", lambda: FakeConfig())
+    data_logger = DataLogger(log_dir=tmp_path)
+
+    run_while_log_blocked(data_logger, lambda: data_logger.set_enabled(False))
+
+    assert data_logger.get_entry_count() == 1
+    assert data_logger.log(make_audio_data(), "After disable.") is None
+    assert data_logger.get_entry_count() == 1
+    assert len(list((tmp_path / "audio").glob("*.wav"))) == 1
