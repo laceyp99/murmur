@@ -576,16 +576,7 @@ class UsageStatsService:
     def _work(self):
         connection = None
         try:
-            if self._enabled is None:
-                from .config import get_config
-
-                try:
-                    enabled = get_config().enable_statistics
-                except Exception:
-                    enabled = False
-                with self._state_lock:
-                    if self._enabled is None:
-                        self._enabled = enabled
+            self._ensure_enabled()
             # Opted-out runs create no database; runs register on first session.
             if self._enabled:
                 try:
@@ -597,68 +588,104 @@ class UsageStatsService:
                 kind, session_id, future = self._queue.get()
                 if kind == "close":
                     break
-                snapshot = None
-                if kind == "snapshot":
-                    with self._state_lock:
-                        snapshot = self._latest.pop(session_id)
-                result = failure = None
-                if future is not None:
-                    future.set_running_or_notify_cancel()
-                try:
-                    # Opted out with no history: answer empty without creating it.
-                    rows, gap = [], 0
-                    if connection is None and (self._enabled or self.path.exists()):
-                        connection = self._open()
-                    if connection is None:
-                        pass
-                    elif kind == "snapshot":
-                        self._write_final_with_retry(connection, snapshot)
-                    elif kind == "clear":
-                        with connection:
-                            connection.execute("BEGIN IMMEDIATE")
-                            connection.execute(
-                                "UPDATE metadata SET generation=generation+1,incomplete=0"
-                            )
-                            for table in ("issues", "stages", "sessions"):
-                                connection.execute(f"DELETE FROM {table}")
-                            generation = connection.execute(
-                                "SELECT generation FROM metadata"
-                            ).fetchone()[0]
-                        self._generation = generation
-                        self._incomplete = False
-                    elif kind in {"summary", "export"}:
-                        with connection:
-                            connection.execute("BEGIN")
-                            rows = self._rows(connection)
-                            gap = connection.execute(
-                                "SELECT incomplete FROM metadata"
-                            ).fetchone()[0]
-                    self._storage_error = None
-                    if kind == "summary":
-                        result = self._summary(rows, gap)
-                    elif kind == "export":
-                        result = [_export_row(row) for row in rows]
-                except Exception:
-                    self._incomplete = True
-                    self._storage_error = "storage_unavailable"
-                    failure = RuntimeError("Statistics storage unavailable")
-                finally:
-                    if kind == "snapshot":
-                        self._snapshot_slots.release()
-                    else:
-                        with self._admission_lock:
-                            self._pending.discard(kind)
-                            self._control_slots.release()
-                if future is not None and not future.cancelled():
-                    if failure is not None:
-                        future.set_exception(failure)
-                    else:
-                        future.set_result(result)
+                connection = self._serve(connection, kind, session_id, future)
         finally:
             if self._run_lock is not None:
                 self._release_lock(connection)
             if connection is not None:
                 connection.close()
+
+    def _ensure_enabled(self):
+        """Read the statistics opt-in on the worker so startup never waits on it."""
+        if self._enabled is not None:
+            return
+        from .config import get_config
+
+        try:
+            enabled = get_config().enable_statistics
+        except Exception:
+            enabled = False
+        with self._state_lock:
+            if self._enabled is None:
+                self._enabled = enabled
+
+    def _serve(self, connection, kind, session_id, future):
+        """Answer one queued request and return the connection, opened if needed.
+
+        The slot is released even when storage fails, so a broken database
+        cannot stall later requests.
+        """
+        snapshot = None
+        if kind == "snapshot":
+            with self._state_lock:
+                snapshot = self._latest.pop(session_id)
+        result = failure = None
+        if future is not None:
+            future.set_running_or_notify_cancel()
+        try:
+            # Opted out with no history: answer empty without creating it.
+            rows, gap = [], 0
+            if connection is None and (self._enabled or self.path.exists()):
+                connection = self._open()
+            if connection is not None:
+                rows, gap = self._apply(connection, kind, snapshot)
+            self._storage_error = None
+            if kind == "summary":
+                result = self._summary(rows, gap)
+            elif kind == "export":
+                result = [_export_row(row) for row in rows]
+        except Exception:
+            self._incomplete = True
+            self._storage_error = "storage_unavailable"
+            failure = RuntimeError("Statistics storage unavailable")
+        finally:
+            self._release_slot(kind)
+        if future is not None and not future.cancelled():
+            if failure is not None:
+                future.set_exception(failure)
+            else:
+                future.set_result(result)
+        return connection
+
+    def _apply(self, connection, kind, snapshot):
+        """Run one request against the database and return any rows it read."""
+        if kind == "snapshot":
+            self._write_final_with_retry(connection, snapshot)
+        elif kind == "clear":
+            self._clear(connection)
+        elif kind in {"summary", "export"}:
+            return self._read_rows(connection)
+        return [], 0
+
+    def _clear(self, connection):
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "UPDATE metadata SET generation=generation+1,incomplete=0"
+            )
+            for table in ("issues", "stages", "sessions"):
+                connection.execute(f"DELETE FROM {table}")
+            generation = connection.execute(
+                "SELECT generation FROM metadata"
+            ).fetchone()[0]
+        self._generation = generation
+        self._incomplete = False
+
+    def _read_rows(self, connection):
+        """Read every session row and the gap flag in one consistent snapshot."""
+        with connection:
+            connection.execute("BEGIN")
+            rows = self._rows(connection)
+            gap = connection.execute("SELECT incomplete FROM metadata").fetchone()[0]
+        return rows, gap
+
+    def _release_slot(self, kind):
+        if kind == "snapshot":
+            self._snapshot_slots.release()
+        else:
+            with self._admission_lock:
+                self._pending.discard(kind)
+                self._control_slots.release()
 
     def _write_final_with_retry(self, connection, snapshot):
         """Retry a final snapshot once if the shared database is briefly locked.
