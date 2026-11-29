@@ -249,18 +249,11 @@ Disabling logging stops future writes; it does not delete existing records.
 
 Statistics collection is enabled by default and stays on this computer. Open
 **Settings > Statistics** to view all retained history, refresh it, export CSV,
-or delete it. The view leads with words delivered and the typical (median) wait
-from stopping a recording to the clipboard, with a bar marking the 95th
-percentile. Charts below show how sessions ended, the average time of each
-processing stage, and median wait for each Whisper model, device, and cleanup
-setup with its session count. A problems card lists issue counts, how many
-were recovered automatically, and how often transcription needed the fallback
-path. Normal offline routing (empty live text or no speech segments) is noted
-separately in that card rather than listed as a problem.
-
-The "time to type" figure next to words delivered is an estimate that assumes
-typing at 40 words per minute. Recording time is shown as an average rather
-than a processing stage, because it is time spent talking, not waiting.
+or delete it. The view highlights how much you have dictated and how long you
+wait for text, then charts how sessions ended, where processing time goes, how
+each model setup compares, and which problems Murmur ran into or recovered
+from. Estimates, such as how long the same words would take to type, are
+labelled as estimates.
 
 The database is `%APPDATA%\murmur\statistics.sqlite3`. Worktrees and installed
 copies under the same Windows account share it. Normally one instance uses it;
