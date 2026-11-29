@@ -241,6 +241,8 @@ with timing fields and no cleanup fields.
 
 The **Delete Logged Data** action displays a file count and approximate size,
 asks for confirmation, then removes the logged WAV files and JSONL metadata.
+If a dictation is being saved at that moment, deletion waits for it and
+removes it too.
 Disabling logging stops future writes; it does not delete existing records.
 
 ## Local statistics
