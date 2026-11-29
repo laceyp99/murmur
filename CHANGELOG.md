@@ -7,6 +7,14 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
+### Fixed
+
+- **Delete Logged Data** now also removes a dictation that was being saved at
+  the moment you confirmed, instead of letting that recording reappear right
+  after deletion. Turning training-data logging off waits for that save too.
+
 ## [0.2.0] - 2026-11-07
 
 ### Added
