@@ -187,7 +187,7 @@ twice. A failed pause request does not schedule a resume, and a resume failure
 does not prevent capture and worker cleanup. Sessions are matched by app, not by
 tab, so a browser with several paused tabs may resume a sibling tab.
 
-Each media call waits up to 5 seconds on one shared background thread. On
+Each media call waits up to 2 seconds on one shared background thread. On
 timeout Murmur stops waiting for the call. Windows does not cancel the
 underlying request, so a timed-out pause or resume may still take effect later
 without reporting success to Murmur. The media thread never keeps Murmur

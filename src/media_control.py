@@ -7,7 +7,10 @@ import asyncio
 import threading
 from importlib.util import find_spec
 
-DEFAULT_TIMEOUT_SECONDS = 5.0
+# Measured calls finish in under 50 ms, even with Whisper busy on the CPU.
+# Stop waits on in-flight media calls before finalizing, so a hung call delays
+# the transcript; keep this short while leaving wide headroom.
+DEFAULT_TIMEOUT_SECONDS = 2.0
 
 
 class MediaController:
