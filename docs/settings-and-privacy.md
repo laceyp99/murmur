@@ -249,8 +249,11 @@ Disabling logging stops future writes; it does not delete existing records.
 
 Statistics collection is enabled by default and stays on this computer. Open
 **Settings > Statistics** to view all retained history, refresh it, export CSV,
-or delete it. The view reports usage, delivery success, error-recovery fallback
-rates, stage timings, and model/device comparisons with sample counts.
+or delete it. The view highlights how much you have dictated and how long you
+wait for text, then charts how sessions ended, where processing time goes, how
+each model setup compares, and which problems Murmur ran into or recovered
+from. Estimates, such as how long the same words would take to type, are
+labelled as estimates.
 
 The database is `%APPDATA%\murmur\statistics.sqlite3`. Worktrees and installed
 copies under the same Windows account share it. Normally one instance uses it;
@@ -359,6 +362,8 @@ statistics, audio, or transcript data. See
 
 - [`src/settings_gui.py`](https://github.com/laceyp99/murmur/blob/main/src/settings_gui.py): UI thread, validation, save,
   connection test, and deletion workflow.
+- [`src/statistics_view.py`](https://github.com/laceyp99/murmur/blob/main/src/statistics_view.py): Statistics tab
+  values, charts, and CSV export.
 - [`src/recording_overlay.py`](https://github.com/laceyp99/murmur/blob/main/src/recording_overlay.py): recording
   overlay states, timers, and window.
 - [`src/settings_schema.py`](https://github.com/laceyp99/murmur/blob/main/src/settings_schema.py): tabs, defaults,
