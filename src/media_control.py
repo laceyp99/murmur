@@ -7,6 +7,8 @@ import asyncio
 import threading
 from importlib.util import find_spec
 
+DEFAULT_TIMEOUT_SECONDS = 5.0
+
 
 class MediaController:
     """
@@ -16,8 +18,11 @@ class MediaController:
     Gracefully handles cases where WinRT is unavailable (older Windows versions).
     """
 
-    def __init__(self):
+    def __init__(self, timeout: float = DEFAULT_TIMEOUT_SECONDS):
         self._available: bool | None = None
+        self._timeout = timeout
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop_lock = threading.Lock()
 
     def is_available(self) -> bool:
         """
@@ -39,44 +44,39 @@ class MediaController:
 
         return self._available
 
+    def _get_loop(self) -> asyncio.AbstractEventLoop:
+        """Start the shared media event loop on first use."""
+        with self._loop_lock:
+            if self._loop is None:
+                loop = asyncio.new_event_loop()
+                # Daemon, so a stuck provider call cannot keep Murmur alive at exit.
+                threading.Thread(
+                    target=loop.run_forever, name="media-control", daemon=True
+                ).start()
+                self._loop = loop
+            return self._loop
+
     def _run_async(self, coro_func):
         """
-        Run an async coroutine function synchronously in a dedicated thread.
+        Run an async coroutine function on the shared media loop and wait for it.
 
-        This avoids event loop conflicts by always creating a fresh event loop
-        in a separate thread.
+        On timeout the task is cancelled so it stops occupying the loop. The
+        WinRT operation itself may still finish later, since the media
+        session manager ignores cancellation.
 
         Args:
             coro_func: A callable that returns a coroutine (not the coroutine itself)
         """
-        result = [None]
-        exception = [None]
-
-        def run_in_thread():
-            try:
-                # Create a completely new event loop for this thread
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                try:
-                    result[0] = loop.run_until_complete(coro_func())
-                finally:
-                    loop.close()
-            except Exception as e:
-                exception[0] = e
-
-        thread = threading.Thread(target=run_in_thread)
-        thread.start()
-        thread.join(timeout=5)
-
-        if thread.is_alive():
+        future = asyncio.run_coroutine_threadsafe(coro_func(), self._get_loop())
+        try:
+            return future.result(timeout=self._timeout)
+        except TimeoutError:
+            future.cancel()
             print("[MediaControl] Operation timed out")
             return None
-
-        if exception[0] is not None:
-            print(f"[MediaControl] Thread exception: {exception[0]}")
+        except Exception as e:
+            print(f"[MediaControl] Operation failed: {e}")
             return None
-
-        return result[0]
 
     async def _is_media_playing_async(self) -> bool:
         """
