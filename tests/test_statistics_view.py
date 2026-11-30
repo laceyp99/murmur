@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from src import settings_gui as gui
+from src import statistics_view as stats
 from src.config import DEFAULT_CONFIG, ConfigError
 
 
@@ -46,7 +47,7 @@ def window(monkeypatch):
 
 
 def test_view_preserves_zero_unknown_and_separate_contexts():
-    view = gui._statistics_view(
+    view = stats.build_statistics_view(
         {
             "sessions": 2,
             "enabled": False,
@@ -112,7 +113,7 @@ def test_view_preserves_zero_unknown_and_separate_contexts():
 
 
 def test_view_sizes_charts_and_labels_issues():
-    view = gui._statistics_view(
+    view = stats.build_statistics_view(
         {
             "sessions": 10,
             "counts": {"success": 7, "cancelled": 2, "failed": 1, "no_speech": 0},
@@ -143,7 +144,7 @@ def test_view_sizes_charts_and_labels_issues():
         }
     )
     assert "about 30 min to type at 40 wpm" in view.words.caption
-    assert view.wait_range == gui.WaitRange(0.5 / 3, 2.4 / 3, "p95 2.4 s", "3 s")
+    assert view.wait_range == stats.WaitRange(0.5 / 3, 2.4 / 3, "p95 2.4 s", "3 s")
     assert [(s.label, s.count, s.start, s.share) for s in view.outcomes] == [
         ("Delivered", 7, 0, 0.7),
         ("Cancelled", 2, 0.7, 0.2),
@@ -153,7 +154,7 @@ def test_view_sizes_charts_and_labels_issues():
     assert [(b.label, b.fraction, b.muted) for b in view.stages] == [
         ("Offline Whisper", 1, False),
         ("Live Whisper", 0.25, True),
-        ("Clipboard", gui._MIN_BAR_FRACTION, False),
+        ("Clipboard", stats._MIN_BAR_FRACTION, False),
     ]
     assert [(b.label.split(" ")[0], b.fraction) for b in view.models] == [
         ("fast", 0.5),
@@ -177,21 +178,21 @@ def test_view_sizes_charts_and_labels_issues():
     ],
 )
 def test_durations_use_milliseconds_for_quick_steps(seconds, text):
-    assert gui._seconds(seconds) == text
+    assert stats._seconds(seconds) == text
 
 
 @pytest.mark.parametrize(
     ("enabled", "title"), [(True, "No sessions yet"), (False, "Collection is off")]
 )
 def test_empty_history_shows_one_message_instead_of_zero_rows(enabled, title):
-    view = gui._statistics_view({"sessions": 0, "enabled": enabled})
+    view = stats.build_statistics_view({"sessions": 0, "enabled": enabled})
     assert view.empty[0] == title
     assert view.tiles == view.stages == view.footnotes == ()
 
 
 def test_csv_has_stable_allowlist_and_formula_safe_values(tmp_path):
     path = tmp_path / "stats.csv"
-    gui._write_statistics_csv(
+    stats.write_statistics_csv(
         path,
         [
             {
@@ -223,7 +224,7 @@ def test_csv_has_stable_allowlist_and_formula_safe_values(tmp_path):
     assert "endpoint" not in row
     assert "private" not in path.read_text(encoding="utf-8")
     second = tmp_path / "empty.csv"
-    gui._write_statistics_csv(second, [])
+    stats.write_statistics_csv(second, [])
     assert (
         path.read_text(encoding="utf-8").splitlines()[0]
         == second.read_text(encoding="utf-8").splitlines()[0]

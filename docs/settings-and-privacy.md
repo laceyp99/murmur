@@ -362,6 +362,8 @@ statistics, audio, or transcript data. See
 
 - [`src/settings_gui.py`](https://github.com/laceyp99/murmur/blob/main/src/settings_gui.py): UI thread, validation, save,
   connection test, and deletion workflow.
+- [`src/statistics_view.py`](https://github.com/laceyp99/murmur/blob/main/src/statistics_view.py): Statistics tab
+  values, charts, and CSV export.
 - [`src/recording_overlay.py`](https://github.com/laceyp99/murmur/blob/main/src/recording_overlay.py): recording
   overlay states, timers, and window.
 - [`src/settings_schema.py`](https://github.com/laceyp99/murmur/blob/main/src/settings_schema.py): tabs, defaults,
