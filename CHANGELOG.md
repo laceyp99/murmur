@@ -7,6 +7,14 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-11-29
+
+### Fixed
+
+- Murmur now exits fully after quitting from the tray, even when Windows media
+  controls stop responding during a dictation. Previously a stuck media pause
+  or playback check could keep Murmur running in the background.
+
 ## [0.2.3] - 2026-11-29
 
 ### Changed

@@ -185,8 +185,13 @@ Murmur clears ownership without starting anything.
 Playback ownership is consumed once, so overlapping teardown does not resume
 twice. A failed pause request does not schedule a resume, and a resume failure
 does not prevent capture and worker cleanup. Sessions are matched by app, not by
-tab, so a browser with several paused tabs may resume a sibling tab. Timed-out
-provider calls may finish later without reporting success to Murmur.
+tab, so a browser with several paused tabs may resume a sibling tab.
+
+Each media call waits up to 2 seconds on one shared background thread. On
+timeout Murmur stops waiting for the call. Windows does not cancel the
+underlying request, so a timed-out pause or resume may still take effect later
+without reporting success to Murmur. The media thread never keeps Murmur
+running after exit.
 
 ### Live Segmentation
 

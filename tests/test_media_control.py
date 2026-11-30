@@ -1,4 +1,9 @@
+import asyncio
+import subprocess
 import sys
+import textwrap
+import threading
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -129,3 +134,56 @@ def test_failed_pause_returns_no_source(media):
     media.manager = FakeManager(session)
 
     assert media.controller.pause() is None
+
+
+def test_timed_out_operation_is_cancelled(media):
+    cancelled = threading.Event()
+
+    async def blocked_request():
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    module = sys.modules["winrt.windows.media.control"]
+    module.GlobalSystemMediaTransportControlsSessionManager.request_async = (
+        blocked_request
+    )
+    controller = MediaController(timeout=0.05)
+    controller._available = True
+
+    assert controller.pause() is None
+    assert cancelled.wait(timeout=2)
+
+
+def test_stuck_operation_does_not_block_process_exit():
+    # The loop thread itself is blocked, so cancellation cannot free it.
+    script = textwrap.dedent(
+        """
+        import sys, threading
+        from types import ModuleType, SimpleNamespace
+
+        async def stuck():
+            threading.Event().wait()
+
+        module = ModuleType("winrt.windows.media.control")
+        module.GlobalSystemMediaTransportControlsSessionManager = SimpleNamespace(
+            request_async=stuck
+        )
+        sys.modules["winrt.windows.media.control"] = module
+
+        from src.media_control import MediaController
+
+        controller = MediaController(timeout=0.05)
+        controller._available = True
+        assert controller.pause() is None
+        """
+    )
+    repo_root = Path(__file__).resolve().parents[1]
+
+    completed = subprocess.run(
+        [sys.executable, "-c", script], cwd=repo_root, timeout=30
+    )
+
+    assert completed.returncode == 0
