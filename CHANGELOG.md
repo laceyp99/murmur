@@ -7,6 +7,8 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-01
+
 ### Changed
 
 - Ollama cleanup is faster after a break. Murmur now starts loading the
