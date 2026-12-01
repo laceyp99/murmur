@@ -174,6 +174,9 @@ therefore include background playback. A stop or cancellation skips a pause
 that has not begun. Teardown closes the microphone before waiting for an
 in-flight media operation, then resumes playback only if its pause request
 succeeded. This also restores a successful pause that finishes after Stop.
+After a hotkey stop, resume runs on its own thread beside transcription and
+cleanup, so a slow media call does not delay the clipboard. The session still
+waits for resume to finish before a new recording can start.
 
 Pause targets the current Windows media session and remembers that session's
 source app. Resume plays only a session from that same app, preferring one that

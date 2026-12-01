@@ -108,6 +108,7 @@ class MurmurApp:
         updater.set_ready_listener(lambda: self.tray.refresh_menu())
         self.media_controller = get_media_controller()
         self._media_pause_thread: threading.Thread | None = None
+        self._media_resume_thread: threading.Thread | None = None
 
         self._running = False
         # Source app id of the media session this attempt paused, if any.
@@ -552,6 +553,26 @@ class MurmurApp:
         except Exception:
             print("Warning: Failed to resume media playback")
 
+    def _start_media_resume(self) -> None:
+        """Restore playback beside finalization so a slow media call cannot delay
+        the clipboard. _join_media_resume() waits for it before the next session."""
+        thread = threading.Thread(
+            target=self._resume_owned_media, name="murmur-media-resume", daemon=True
+        )
+        self._media_resume_thread = thread
+        try:
+            thread.start()
+        except RuntimeError:
+            self._media_resume_thread = None
+            self._resume_owned_media()
+
+    def _join_media_resume(self) -> None:
+        """Finish the stop path's resume so it cannot overlap the next pause."""
+        thread = self._media_resume_thread
+        self._media_resume_thread = None
+        if thread is not None:
+            thread.join()
+
     def _can_cancel(self) -> bool:
         """Whether the current session can still be discarded before delivery."""
         return self._get_cancel_session() is not None
@@ -680,6 +701,7 @@ class MurmurApp:
                 self._stats("finish", "failed")
                 raise
             finally:
+                self._join_media_resume()
                 if self._cancel_event.is_set():
                     self._stats("finish", "cancelled")
                 # All worker/model work is done before another session is allowed.
@@ -722,8 +744,9 @@ class MurmurApp:
                 )
             if audio_data is not None and not self._cancel_event.is_set():
                 self._show_overlay(PROCESSING)
-            # Resume media if it was playing before recording.
-            self._resume_owned_media()
+            # Resume media if it was playing before recording, without
+            # holding up transcription.
+            self._start_media_resume()
         finally:
             if self._cancel_event.is_set():
                 self._cancel_live_workers()

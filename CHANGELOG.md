@@ -7,6 +7,10 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+### Changed
+
+- Resuming paused music no longer delays the copied text.
+
 ## [0.2.4] - 2026-11-29
 
 ### Fixed

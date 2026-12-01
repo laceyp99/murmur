@@ -124,6 +124,7 @@ def make_app(segmenter, transcriber, config=None):
     app._delivery_started = False
     app._shutdown_event = threading.Event()
     app._media_pause_thread = None
+    app._media_resume_thread = None
     app._current_request = committed_request()
     return app
 
@@ -721,7 +722,15 @@ def test_hotkey_pre_dispatch_cancel_does_not_poison_next_attempt(
         def start(self):
             queued.append(self)
 
-    monkeypatch.setattr("src.hotkey.threading.Thread", HeldThread)
+    real_thread = threading.Thread
+
+    def hold_dispatch(*, target, args=(), **kwargs):
+        # Hotkey dispatch passes only target and args; app workers run normally.
+        if kwargs:
+            return real_thread(target=target, args=args, **kwargs)
+        return HeldThread(target=target, args=args)
+
+    monkeypatch.setattr("src.hotkey.threading.Thread", hold_dispatch)
     manager = HotkeyManager.__new__(HotkeyManager)
     manager.config = SimpleNamespace(hotkey="ctrl+shift+space")
     manager._state = HotkeyState.IDLE
@@ -1496,7 +1505,9 @@ def test_on_recording_stop_finalizes_live_pipeline_and_resumes_media(
     stop_current(app)
 
     assert app.tray.statuses[0] == "Finalizing..."
-    assert stop_order == ["recorder", "media", "segmentation", "transcription"]
+    # Media resumes on its own thread, so only capture closing first is ordered.
+    assert stop_order[0] == "recorder"
+    assert sorted(stop_order[1:]) == ["media", "segmentation", "transcription"]
     assert segmentation_stops == [True]
     assert transcription_stops == [True]
     assert copied_text == ["FINAL:tail kept"]
@@ -1508,6 +1519,38 @@ def test_on_recording_stop_finalizes_live_pipeline_and_resumes_media(
     assert app.media_controller.play_calls == 1
     assert app.hotkey_manager.processing_calls == 1
     assert app.hotkey_manager.idle_calls == 1
+
+
+def test_clipboard_copy_does_not_wait_for_media_resume(monkeypatch):
+    app = make_stop_app(make_audio_data())
+    app._paused_media_source = "media.app"
+    app.live_transcript_accumulator = main_module.TranscriptAccumulator()
+    app.live_transcript_accumulator.add_chunk(
+        SimpleNamespace(segment_id=0, text="hello", latency_seconds=0.1)
+    )
+    copied, release_play = threading.Event(), threading.Event()
+    plays = []
+
+    def slow_play(source_id):
+        # A stalled media call would deadlock here if Stop waited on it.
+        assert release_play.wait(2)
+        plays.append(source_id)
+        return True
+
+    def copy(text):
+        copied.set()
+        release_play.set()
+        return True
+
+    app.media_controller.play = slow_play
+    monkeypatch.setattr(main_module, "copy_to_clipboard", copy)
+
+    stop_current(app)
+
+    assert copied.is_set()
+    # The session ends only after resume finishes, so it cannot race a new pause.
+    assert plays == ["media.app"]
+    assert app.tray.statuses[-1] == "Ready"
 
 
 def make_stop_app(audio_data):
