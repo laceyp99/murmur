@@ -305,6 +305,9 @@ class OllamaClient:
             messages=[],
             stream=False,
             keep_alive=keep_alive,
+            # Ollama reloads a model whose context size differs from the
+            # request, so warm with the size cleanup will ask for.
+            options={"num_ctx": CONTEXT_SIZE},
         )
         return True
 

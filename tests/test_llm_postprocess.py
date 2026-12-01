@@ -387,6 +387,32 @@ def test_ollama_client_warm_uses_warmup_client():
     assert warmup_client.calls[0]["keep_alive"] == "10m"
 
 
+def test_ollama_warmup_loads_the_context_size_cleanup_requests():
+    # A context size mismatch makes Ollama reload the model on the next call.
+    warmup_client = FakeOllamaPackageClient(None)
+    warmup_client.list_response = {"models": [{"name": MODEL_NAME}]}
+    dictation_client = FakeOllamaPackageClient(None)
+    dictation_client.chat_response = {
+        "message": {"content": "Cleaned."},
+        "done": True,
+        "done_reason": "stop",
+    }
+    client = OllamaClient(
+        endpoint="http://localhost:11434",
+        model_name=MODEL_NAME,
+        timeout=TIMEOUT_SECONDS,
+    )
+    client._warmup_client = warmup_client
+    client._client = dictation_client
+
+    client.warm()
+    client.chat([{"role": "user", "content": "hi"}])
+
+    [warm_call] = warmup_client.calls
+    [cleanup_call] = dictation_client.calls
+    assert warm_call["options"]["num_ctx"] == cleanup_call["options"]["num_ctx"]
+
+
 def test_ollama_client_generate_uses_model_and_options():
     fake_client = FakeOllamaPackageClient({"response": "Cleaned output."})
     client = OllamaClient(
@@ -934,6 +960,7 @@ def test_ollama_client_warm_loads_existing_model_without_generation():
             "messages": [],
             "stream": False,
             "keep_alive": "15m",
+            "options": {"num_ctx": CONTEXT_SIZE},
         }
     ]
 
