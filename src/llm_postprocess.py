@@ -18,8 +18,11 @@ except ImportError:  # pragma: no cover - exercised indirectly via runtime error
     OllamaPackageClient = None
 
 # Dictation fails fast on an unreachable host; the configured timeout covers
-# model load and reads. Startup warmup keeps the full timeout for connecting.
+# model load and reads.
 OLLAMA_CONNECT_TIMEOUT_SECONDS = 5.0
+# Background warmup may outlast a short dictation timeout, since a cold model
+# load can take longer than generating a reply.
+OLLAMA_WARMUP_TIMEOUT_SECONDS = 120.0
 # After a failed connection, later sessions skip cleanup this long instead of
 # each waiting on a host that is down. Slow responses are not remembered.
 OLLAMA_UNREACHABLE_RETRY_SECONDS = 30.0
@@ -207,11 +210,16 @@ class OllamaClient:
         self.endpoint = endpoint
         self.model_name = model_name
         self.timeout = timeout
-        self._client = client or self._build_client(OLLAMA_CONNECT_TIMEOUT_SECONDS)
+        self._client = client or self._build_client(
+            timeout, OLLAMA_CONNECT_TIMEOUT_SECONDS
+        )
         # Warmup runs in the background, so it can wait longer for the host.
-        self._warmup_client = client or self._build_client(timeout)
+        warmup_timeout = max(timeout, OLLAMA_WARMUP_TIMEOUT_SECONDS)
+        self._warmup_client = client or self._build_client(
+            warmup_timeout, warmup_timeout
+        )
 
-    def _build_client(self, connect_timeout: float) -> Any:
+    def _build_client(self, timeout: float, connect_timeout: float) -> Any:
         if OllamaPackageClient is None:
             raise RuntimeError(
                 "The 'ollama' package is not installed. Install dependencies before enabling Ollama post-processing."
@@ -219,7 +227,7 @@ class OllamaClient:
 
         return OllamaPackageClient(
             host=self.endpoint,
-            timeout=httpx.Timeout(self.timeout, connect=connect_timeout),
+            timeout=httpx.Timeout(timeout, connect=connect_timeout),
         )
 
     def generate(

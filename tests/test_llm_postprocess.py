@@ -15,6 +15,7 @@ from src.llm_postprocess import (
     FEW_SHOT_MESSAGES,
     OLLAMA_CONNECT_TIMEOUT_SECONDS,
     OLLAMA_UNREACHABLE_RETRY_SECONDS,
+    OLLAMA_WARMUP_TIMEOUT_SECONDS,
     CleanupResult,
     LLMPostProcessor,
     OllamaClient,
@@ -352,15 +353,16 @@ def test_ollama_client_uses_short_connect_timeout_and_configured_read_timeout():
     client = OllamaClient(
         endpoint="http://localhost:11434",
         model_name=MODEL_NAME,
-        timeout=TIMEOUT_SECONDS,
+        timeout=10.0,
     )
 
     timeout = client._client._client.timeout
     assert timeout.connect == OLLAMA_CONNECT_TIMEOUT_SECONDS
-    assert timeout.read == TIMEOUT_SECONDS
+    assert timeout.read == 10.0
+    # A cold model load in the background must outlive a short dictation limit.
     warmup_timeout = client._warmup_client._client.timeout
-    assert warmup_timeout.connect == TIMEOUT_SECONDS
-    assert warmup_timeout.read == TIMEOUT_SECONDS
+    assert warmup_timeout.connect == OLLAMA_WARMUP_TIMEOUT_SECONDS
+    assert warmup_timeout.read == OLLAMA_WARMUP_TIMEOUT_SECONDS
 
 
 def test_ollama_client_warm_uses_warmup_client():

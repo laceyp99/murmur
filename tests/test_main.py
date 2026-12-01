@@ -125,6 +125,7 @@ def make_app(segmenter, transcriber, config=None):
     app._shutdown_event = threading.Event()
     app._media_pause_thread = None
     app._media_resume_thread = None
+    app._ollama_warmup_thread = None
     app._current_request = committed_request()
     return app
 
@@ -329,6 +330,7 @@ def make_start_app(config, hotkey_manager):
     app._running = False
     app.recorder = FakeRecorder(None)
     app._shutdown_event = threading.Event()
+    app._ollama_warmup_thread = None
     app._on_recording_start = lambda: None
     app._on_recording_stop = lambda: None
     app._on_state_change = lambda state: None
@@ -1551,6 +1553,35 @@ def test_clipboard_copy_does_not_wait_for_media_resume(monkeypatch):
     # The session ends only after resume finishes, so it cannot race a new pause.
     assert plays == ["media.app"]
     assert app.tray.statuses[-1] == "Ready"
+
+
+def test_recording_start_warms_ollama_once_while_warmup_runs():
+    app = make_stop_app(None)
+    app.config.ollama_enabled = True
+    app.config.pause_media_while_recording = False
+    app.recorder.set_capture_error_callback = lambda callback: None
+    app.recorder.start_recording = lambda: None
+    app._start_live_transcription = lambda: None
+    app._start_live_segmentation = lambda: None
+    started, release = threading.Event(), threading.Event()
+    warmups = []
+
+    def blocked_warmup():
+        warmups.append(True)
+        started.set()
+        release.wait(2)
+
+    app.transcriber.warm_llm_post_processor = blocked_warmup
+    try:
+        app._on_recording_start(RecordingRequest())
+        assert started.wait(2)
+        # A second start while the model is still loading reuses that warmup.
+        assert app._start_ollama_warmup() is False
+    finally:
+        release.set()
+    app._ollama_warmup_thread.join(2)
+
+    assert warmups == [True]
 
 
 def make_stop_app(audio_data):

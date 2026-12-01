@@ -157,7 +157,7 @@ The current default values are:
   "ollama_enabled": true,
   "ollama_endpoint": "http://localhost:11434",
   "ollama_model_name": "qwen3.5:4b",
-  "ollama_timeout_seconds": 60,
+  "ollama_timeout_seconds": 15,
   "ollama_preload_model": true,
   "speaker_names": ["Pat"]
 }

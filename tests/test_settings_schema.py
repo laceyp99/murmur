@@ -92,7 +92,8 @@ def test_runtime_cached_settings_are_marked_restart_required():
 def test_numeric_values_are_clamped_for_display_and_save():
     timeout = SETTINGS_BY_KEY["ollama_timeout_seconds"]
 
-    assert normalize_value(10, timeout) == 60
+    assert normalize_value(1, timeout) == 5
+    assert normalize_value(10, timeout) == 10
     assert normalize_value(999, timeout) == 300
     assert parse_numeric_text("120", timeout) == 120
 
@@ -133,7 +134,7 @@ def test_non_finite_numeric_text_raises_for_save_parsing():
 def test_non_finite_numeric_config_normalizes_to_default():
     timeout = SETTINGS_BY_KEY["ollama_timeout_seconds"]
 
-    assert normalize_value("inf", timeout) == 60
+    assert normalize_value("inf", timeout) == 15
 
 
 def test_numeric_config_raises_clear_error_when_default_is_invalid():

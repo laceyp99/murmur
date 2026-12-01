@@ -71,27 +71,35 @@ Final cleanup has two layers:
 2. Optional Ollama cleanup in `LLMPostProcessor.process()`.
 
 The Ollama processor is constructed lazily on the first finalization that needs
-it. Startup warmup runs in the background after the hotkey registers. It only
-checks for the configured installed model and attempts to load it into memory;
-it does not download a missing model. If the client cannot be built, the
+it. When **Preload Ollama model** is on, warmup runs in the background after the
+hotkey registers and again each time a recording starts. Ollama unloads a model
+after 10 idle minutes, so warming at recording start lets a cold model load
+while you speak instead of after Stop. Only one warmup runs at a time. Warmup
+only checks for the configured installed model and attempts to load it into
+memory; it does not download a missing model. If the client cannot be built, the
 request fails, or the response fails the acceptance gate, the local cleanup
 result is returned, and the copied notification reads "Copied to clipboard
 without Ollama cleanup."
 
 During dictation, connecting to Ollama is capped at 5 seconds per address;
-`ollama_timeout_seconds` covers model loading and the response. Startup warmup
-runs in the background, so it connects with `ollama_timeout_seconds` (Windows
+`ollama_timeout_seconds` (5 to 300 seconds, default 15) covers model loading
+and the response. With warmup on, a loaded model usually replies in one or two
+seconds, so the short default caps the wait for a stuck host. A request that
+runs past it keeps the local cleanup result. Raise it if Ollama runs on a CPU
+or long dictations come back without cleanup. Warmup runs in the
+background, so it waits at least 120 seconds to connect and load (Windows
 usually gives up on an unanswered connection after about 21 seconds). A failed
 dictation connection makes later sessions skip Ollama for 30 seconds, recorded
 as `cleanup_unreachable_skip`. A slow response is not remembered.
 
 ```mermaid
 stateDiagram-v2
-    state "Startup warmup (background)" as Warmup
+    state "Warmup at startup or recording start (background)" as Warmup
     state "Normal cleanup" as Normal
     state "Skipping Ollama for 30 s" as Skip
 
     [*] --> Warmup: murmur starts, hotkey ready
+    Normal --> Warmup: recording starts
     Warmup --> Normal: model loaded
     Warmup --> Normal: no answer in about 21 s, warning only
     Normal --> Normal: connects within 5 s, cleaned text

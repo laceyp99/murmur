@@ -9,7 +9,14 @@ Release versions are declared in `pyproject.toml`.
 
 ### Changed
 
+- Ollama cleanup is faster after a break. Murmur now starts loading the
+  cleanup model when you begin recording, so it is ready by the time you stop.
+  Before, the first dictation after about 10 idle minutes waited several
+  extra seconds for the model to reload.
 - Resuming paused music no longer delays the copied text.
+- The Ollama timeout now defaults to 15 seconds instead of 60 and can be set
+  as low as 5, so a stuck cleanup host no longer holds up your text for a
+  minute. A timeout you saved before is kept.
 
 ## [0.2.4] - 2026-11-29
 

@@ -16,7 +16,9 @@ from typing import Any
 APP_DIR_NAME = "murmur"
 
 DEFAULT_OLLAMA_MODEL_NAME = "qwen3.5:4b"
-DEFAULT_OLLAMA_TIMEOUT_SECONDS = 60
+# A warm model replies in one or two seconds; long dictations can take longer.
+DEFAULT_OLLAMA_TIMEOUT_SECONDS = 15
+MIN_OLLAMA_TIMEOUT_SECONDS = 5
 
 
 DEFAULT_CONFIG = {
@@ -72,7 +74,7 @@ _INTEGER_RANGES = {
     "vad_aggressiveness": (0, 3),
     "vad_padding_ms": (50, 800),
     "vad_silence_duration_ms": (100, 1500),
-    "ollama_timeout_seconds": (60, 300),
+    "ollama_timeout_seconds": (MIN_OLLAMA_TIMEOUT_SECONDS, 300),
 }
 # Match the settings UI's hard recording limit to keep retained audio bounded.
 _NUMBER_RANGES = {"max_recording_duration": (30, 1800)}
@@ -403,7 +405,7 @@ class Config:
 
     @property
     def ollama_timeout_seconds(self) -> int:
-        """Timeout in seconds for Ollama requests; values below 60 are raised to 60."""
+        """Timeout in seconds for Ollama requests; values below the minimum are raised."""
         raw_timeout = self.get("ollama_timeout_seconds", DEFAULT_OLLAMA_TIMEOUT_SECONDS)
         try:
             timeout_seconds = float(raw_timeout)
@@ -413,7 +415,7 @@ class Config:
         if timeout_seconds <= 0:
             return DEFAULT_OLLAMA_TIMEOUT_SECONDS
 
-        return int(max(timeout_seconds, DEFAULT_OLLAMA_TIMEOUT_SECONDS))
+        return int(max(timeout_seconds, MIN_OLLAMA_TIMEOUT_SECONDS))
 
     @property
     def ollama_preload_model(self) -> bool:
