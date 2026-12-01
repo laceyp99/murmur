@@ -22,6 +22,7 @@ wheels/
 
 # Virtual environments
 venv/
+venv-gpu/
 ENV/
 env/
 .venv/
@@ -37,6 +38,7 @@ env/
 Thumbs.db
 
 # Project specific
+releases-gpu/
 *.wav
 *.mp3
 training_data/
