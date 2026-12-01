@@ -206,9 +206,12 @@ build and install a CUDA package locally:
 
 ```powershell
 py -3.12 -m venv venv-gpu
-dotnet tool install -g vpk --version 1.2.161  # match the velopack== pin
 powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Gpu
 ```
+
+`-Gpu` needs the `vpk` CLI at the version of the `velopack==` pin in
+`pyproject.toml`. If `vpk` is missing, the script stops before building and
+prints the install command for that version.
 
 `-Gpu` builds from a separate `venv-gpu`, so the development `venv` stays
 CPU-only. It installs the pinned CUDA Torch wheel (cu126, NVIDIA driver 560 or
