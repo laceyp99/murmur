@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from .config import DEFAULT_CONFIG
+from .config import DEFAULT_CONFIG, MIN_OLLAMA_TIMEOUT_SECONDS
 
 TAB_ORDER = (
     "General",
@@ -228,9 +228,9 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         control="number",
         value_type="int",
         default=DEFAULT_CONFIG["ollama_timeout_seconds"],
-        min_value=60,
+        min_value=MIN_OLLAMA_TIMEOUT_SECONDS,
         max_value=300,
-        step=15,
+        step=5,
         help_text="Maximum seconds to wait for one final cleanup request.",
         restart_required=True,
     ),
@@ -241,6 +241,7 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         control="bool",
         value_type="bool",
         default=DEFAULT_CONFIG["ollama_preload_model"],
+        help_text="Loads the model at startup and when recording starts, so cleanup does not wait for it.",
         restart_required=True,
     ),
     SettingMetadata(

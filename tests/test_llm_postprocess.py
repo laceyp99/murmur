@@ -15,6 +15,7 @@ from src.llm_postprocess import (
     FEW_SHOT_MESSAGES,
     OLLAMA_CONNECT_TIMEOUT_SECONDS,
     OLLAMA_UNREACHABLE_RETRY_SECONDS,
+    OLLAMA_WARMUP_TIMEOUT_SECONDS,
     CleanupResult,
     LLMPostProcessor,
     OllamaClient,
@@ -352,15 +353,16 @@ def test_ollama_client_uses_short_connect_timeout_and_configured_read_timeout():
     client = OllamaClient(
         endpoint="http://localhost:11434",
         model_name=MODEL_NAME,
-        timeout=TIMEOUT_SECONDS,
+        timeout=10.0,
     )
 
     timeout = client._client._client.timeout
     assert timeout.connect == OLLAMA_CONNECT_TIMEOUT_SECONDS
-    assert timeout.read == TIMEOUT_SECONDS
+    assert timeout.read == 10.0
+    # A cold model load in the background must outlive a short dictation limit.
     warmup_timeout = client._warmup_client._client.timeout
-    assert warmup_timeout.connect == TIMEOUT_SECONDS
-    assert warmup_timeout.read == TIMEOUT_SECONDS
+    assert warmup_timeout.connect == OLLAMA_WARMUP_TIMEOUT_SECONDS
+    assert warmup_timeout.read == OLLAMA_WARMUP_TIMEOUT_SECONDS
 
 
 def test_ollama_client_warm_uses_warmup_client():
@@ -383,6 +385,32 @@ def test_ollama_client_warm_uses_warmup_client():
 
     assert client.warm() is True
     assert warmup_client.calls[0]["keep_alive"] == "10m"
+
+
+def test_ollama_warmup_loads_the_context_size_cleanup_requests():
+    # A context size mismatch makes Ollama reload the model on the next call.
+    warmup_client = FakeOllamaPackageClient(None)
+    warmup_client.list_response = {"models": [{"name": MODEL_NAME}]}
+    dictation_client = FakeOllamaPackageClient(None)
+    dictation_client.chat_response = {
+        "message": {"content": "Cleaned."},
+        "done": True,
+        "done_reason": "stop",
+    }
+    client = OllamaClient(
+        endpoint="http://localhost:11434",
+        model_name=MODEL_NAME,
+        timeout=TIMEOUT_SECONDS,
+    )
+    client._warmup_client = warmup_client
+    client._client = dictation_client
+
+    client.warm()
+    client.chat([{"role": "user", "content": "hi"}])
+
+    [warm_call] = warmup_client.calls
+    [cleanup_call] = dictation_client.calls
+    assert warm_call["options"]["num_ctx"] == cleanup_call["options"]["num_ctx"]
 
 
 def test_ollama_client_generate_uses_model_and_options():
@@ -932,6 +960,7 @@ def test_ollama_client_warm_loads_existing_model_without_generation():
             "messages": [],
             "stream": False,
             "keep_alive": "15m",
+            "options": {"num_ctx": CONTEXT_SIZE},
         }
     ]
 

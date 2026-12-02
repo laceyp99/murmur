@@ -198,6 +198,33 @@ For repeat local builds after dependencies are installed, skip the install step:
 powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -SkipInstall
 ```
 
+### Local GPU build
+
+Releases ship CPU-only Torch, so Whisper ignores the `cuda` device setting in
+an installed copy. To run Whisper on an NVIDIA GPU before GPU releases exist,
+build and install a CUDA package locally:
+
+```powershell
+py -3.12 -m venv venv-gpu
+powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Gpu
+```
+
+`-Gpu` needs the `vpk` CLI at the version of the `velopack==` pin in
+`pyproject.toml`. If `vpk` is missing, the script stops before building and
+prints the install command for that version.
+
+`-Gpu` builds from a separate `venv-gpu`, so the development `venv` stays
+CPU-only. It installs the pinned CUDA Torch wheel (cu126, NVIDIA driver 560 or
+newer), stops if Torch lacks CUDA support, and packs the build with `vpk` on
+the `win-gpu` channel. Install it with the Setup program in `releases-gpu\`.
+
+The channel keeps the updater from swapping the GPU build for a CPU release.
+GitHub Releases only publish the default channel, so a `win-gpu` install finds
+no updates. To update, pull the latest `main` and run the build again. Both
+builds install to the same folder, so uninstall the CPU version from Windows
+Settings before the first GPU install. Settings and statistics in
+`%APPDATA%\murmur` are kept.
+
 For maintainers investigating a packaged app that fails to load its model,
 see [Diagnose packaged model loading](troubleshooting.md#diagnose-packaged-model-loading-maintainers).
 
@@ -229,7 +256,8 @@ flowchart TB
 The first launch downloads the selected Whisper model if it is not already in
 Whisper's user cache. Ollama warmup runs in the background after the hotkey is
 registered, so a slow or unreachable endpoint does not delay dictation or the
-tray. It checks for an installed model but does not download one. If the
+tray. It checks for an installed model but does not download one. Each recording
+start repeats the warmup so the model is loaded by the time you stop. If the
 configured hotkey is invalid or cannot be registered, murmur attempts
 to reset it to the default `ctrl+shift+space`; an unrecoverable registration
 failure stops startup.

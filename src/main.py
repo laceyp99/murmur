@@ -108,6 +108,8 @@ class MurmurApp:
         updater.set_ready_listener(lambda: self.tray.refresh_menu())
         self.media_controller = get_media_controller()
         self._media_pause_thread: threading.Thread | None = None
+        self._media_resume_thread: threading.Thread | None = None
+        self._ollama_warmup_thread: threading.Thread | None = None
 
         self._running = False
         # Source app id of the media session this attempt paused, if any.
@@ -265,19 +267,29 @@ class MurmurApp:
         self.notifications.notify("murmur", "Ready! Press hotkey to start recording.")
         # Start the shared UI thread now so the first recording shows promptly.
         self._show_overlay(HIDDEN)
-        self._start_ollama_warmup()
+        if self._start_ollama_warmup():
+            print("Warming Ollama model in the background...")
 
-    def _start_ollama_warmup(self) -> None:
-        """Warm optional Ollama cleanup without delaying hotkeys or the tray."""
+    def _start_ollama_warmup(self) -> bool:
+        """Load optional Ollama cleanup in the background so Stop does not wait.
+
+        Runs at startup and at each recording start, because Ollama unloads an
+        idle model and a cold reload otherwise lands after Stop.
+        """
         if not (self.config.ollama_enabled and self.config.ollama_preload_model):
-            return
-        print("Warming Ollama model in the background...")
+            return False
+        running = self._ollama_warmup_thread
+        if running is not None and running.is_alive():
+            return False
         # Daemon so a slow endpoint never holds up exit; warmup has no state to save.
-        threading.Thread(
+        thread = threading.Thread(
             target=self.transcriber.warm_llm_post_processor,
             name="murmur-ollama-warmup",
             daemon=True,
-        ).start()
+        )
+        self._ollama_warmup_thread = thread
+        thread.start()
+        return True
 
     def _recover_failed_hotkey_registration(self) -> tuple[str | None, bool]:
         """Recover from invalid or unregistrable configured hotkeys."""
@@ -483,6 +495,9 @@ class MurmurApp:
             self.recorder.set_block_callback(None)
             self.recorder.set_block_callback_error_handler(None)
 
+        # The model loads while the user speaks instead of after Stop.
+        self._start_ollama_warmup()
+
         if self.config.pause_media_while_recording and self._media_pause_allowed(
             request
         ):
@@ -551,6 +566,26 @@ class MurmurApp:
                 self.notifications.notify("murmur", "Could not resume media playback")
         except Exception:
             print("Warning: Failed to resume media playback")
+
+    def _start_media_resume(self) -> None:
+        """Restore playback beside finalization so a slow media call cannot delay
+        the clipboard. _join_media_resume() waits for it before the next session."""
+        thread = threading.Thread(
+            target=self._resume_owned_media, name="murmur-media-resume", daemon=True
+        )
+        self._media_resume_thread = thread
+        try:
+            thread.start()
+        except RuntimeError:
+            self._media_resume_thread = None
+            self._resume_owned_media()
+
+    def _join_media_resume(self) -> None:
+        """Finish the stop path's resume so it cannot overlap the next pause."""
+        thread = self._media_resume_thread
+        self._media_resume_thread = None
+        if thread is not None:
+            thread.join()
 
     def _can_cancel(self) -> bool:
         """Whether the current session can still be discarded before delivery."""
@@ -680,6 +715,7 @@ class MurmurApp:
                 self._stats("finish", "failed")
                 raise
             finally:
+                self._join_media_resume()
                 if self._cancel_event.is_set():
                     self._stats("finish", "cancelled")
                 # All worker/model work is done before another session is allowed.
@@ -722,8 +758,9 @@ class MurmurApp:
                 )
             if audio_data is not None and not self._cancel_event.is_set():
                 self._show_overlay(PROCESSING)
-            # Resume media if it was playing before recording.
-            self._resume_owned_media()
+            # Resume media if it was playing before recording, without
+            # holding up transcription.
+            self._start_media_resume()
         finally:
             if self._cancel_event.is_set():
                 self._cancel_live_workers()

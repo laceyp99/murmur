@@ -948,7 +948,7 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
     window.ollama_preload_model_var = FakeValue(False)
     window.numeric_vars = make_numeric_vars(
         vad_aggressiveness="99",
-        ollama_timeout_seconds="30",
+        ollama_timeout_seconds="3",
     )
     window.root = SimpleNamespace(destroy=lambda: None)
 
@@ -974,7 +974,7 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
         ("vad_padding_ms", 220),
         ("vad_silence_duration_ms", 400),
         ("max_recording_duration", 300),
-        ("ollama_timeout_seconds", 60),
+        ("ollama_timeout_seconds", 5),
         ("logging_consent_updated_at", "2026-05-25T12:00:00-04:00"),
         ("logging_consent_source", "settings"),
     ]
