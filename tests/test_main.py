@@ -12,6 +12,7 @@ import pytest
 
 from src.config import DEFAULT_CONFIG
 from src.hotkey import HotkeyManager, HotkeyState, RecordingRequest
+from src.session import Session, Stage
 
 main_module = pytest.importorskip("src.main")
 AudioData = main_module.AudioData
@@ -114,19 +115,15 @@ def make_app(segmenter, transcriber, config=None):
     app.config = config or FakeConfig()
     app._vad_disabled_reason = None
     app._live_vad_disabled_reason = None
-    app._live_pipeline_degraded = False
-    app._live_pipeline_degraded_reason = None
     app._recording_stop_lock = threading.RLock()
-    app._recording_stop_started = False
     app._lifecycle_lock = threading.RLock()
-    app._cancel_event = threading.Event()
-    app._session_active = True
-    app._delivery_started = False
     app._shutdown_event = threading.Event()
     app._media_pause_thread = None
     app._media_resume_thread = None
     app._ollama_warmup_thread = None
-    app._current_request = committed_request()
+    # A recording session whose capture already committed and is not stopping.
+    app._last_session_id = 0
+    app._session = Session(0, committed_request())
     return app
 
 
@@ -139,7 +136,7 @@ def committed_request() -> RecordingRequest:
 
 def stop_current(app) -> None:
     """Stop the current session the way a post-commit hotkey press does."""
-    app._on_recording_stop(app._current_request, True)
+    app._on_recording_stop(app._session.request, True)
 
 
 class FakeRecorder:
@@ -493,7 +490,7 @@ def test_init_preloads_whisper_and_reconciles_autostart(
     monkeypatch.setattr(main_module, "TrayManager", lambda **kwargs: SimpleNamespace())
     monkeypatch.setattr(main_module, "get_media_controller", lambda: SimpleNamespace())
 
-    app = main_module.MurmurApp(preload_model=True)
+    main_module.MurmurApp(preload_model=True)
 
     assert fake_transcriber.load_model_calls == 1
     assert fake_transcriber.warm_llm_post_processor_calls == 0
@@ -502,11 +499,6 @@ def test_init_preloads_whisper_and_reconciles_autostart(
     assert (
         "Could not sync Start with Windows" in capsys.readouterr().out
     ) is registry_fails
-    assert fake_recorder.recording_limit_callback.__self__ is app
-    assert (
-        fake_recorder.recording_limit_callback.__func__
-        is main_module.MurmurApp._on_recording_limit_reached
-    )
 
 
 def test_start_is_ready_while_ollama_warmup_is_blocked():
@@ -703,7 +695,7 @@ def test_hotkey_pre_dispatch_cancel_does_not_poison_next_attempt(
     monkeypatch, overlay_calls
 ):
     app = make_stop_app(make_audio_data())
-    app._session_active = False
+    app._session.finish()
     app.config.pause_media_while_recording = False
     app.notifications.notify_recording_started = lambda: None
     app.recorder.set_capture_error_callback = lambda callback: None
@@ -1099,8 +1091,7 @@ def test_finalize_recording_falls_back_to_offline_processing_when_live_pipeline_
     app.live_transcript_accumulator.add_chunk(
         SimpleNamespace(segment_id=0, text="partial live", latency_seconds=0.1)
     )
-    app._live_pipeline_degraded = True
-    app._live_pipeline_degraded_reason = "live segment failed"
+    app._session.live_degraded_reason = "live segment failed"
 
     called = []
     audio_data = make_audio_data()
@@ -1126,8 +1117,7 @@ def test_on_live_pipeline_degraded_marks_app_once_without_user_notification():
     app._on_live_pipeline_degraded("worker failed")
     app._on_live_pipeline_degraded("later failure")
 
-    assert app._live_pipeline_degraded is True
-    assert app._live_pipeline_degraded_reason == "worker failed"
+    assert app._session.live_degraded_reason == "worker failed"
     assert app.notifications.messages == []
 
 
@@ -1157,8 +1147,7 @@ def test_build_live_segmenter_wires_degradation_callback(monkeypatch):
 
     captured["on_worker_degraded"]("live VAD failed")
 
-    assert app._live_pipeline_degraded is True
-    assert app._live_pipeline_degraded_reason == "live VAD failed"
+    assert app._session.live_degraded_reason == "live VAD failed"
 
 
 def test_start_live_segmentation_registers_recorder_callbacks():
@@ -1211,8 +1200,7 @@ def test_on_live_block_callback_error_marks_pipeline_degraded_once():
     app._on_live_block_callback_error(RuntimeError("queue submit failed"))
     app._on_live_block_callback_error(RuntimeError("later failure"))
 
-    assert app._live_pipeline_degraded is True
-    assert app._live_pipeline_degraded_reason == "Live audio callback failed."
+    assert app._session.live_degraded_reason == "Live audio callback failed."
     assert app.notifications.messages == []
 
 
@@ -1224,7 +1212,7 @@ def test_recording_limit_handler_notifies_and_uses_stop_flow():
     stop_calls = []
     app._finish_recording_stop = lambda: stop_calls.append(True)
 
-    app._handle_recording_limit_reached(300)
+    app._handle_recording_limit_reached(300, session=app._session)
 
     assert app.notifications.recording_limits == [300]
     assert app.hotkey_manager.processing_calls == 1
@@ -1236,15 +1224,12 @@ def test_capture_error_reports_early_end_and_uses_stop_flow_once():
     app.notifications = FakeNotifications()
     app.hotkey_manager = FakeHotkeyManager()
     app.tray = FakeTray()
-    app._recording_limit_stop_lock = threading.Lock()
-    app._recording_limit_stop_started = False
-    app._recording_stop_lock = threading.Lock()
-    app._recording_stop_started = False
     stop_calls = []
     app._finish_recording_stop = lambda: stop_calls.append(True)
 
-    app._on_capture_error("Microphone disconnected or stopped")
-    app._on_capture_error("Microphone disconnected or stopped")
+    session = app._session
+    app._on_capture_error("Microphone disconnected or stopped", session=session)
+    app._on_capture_error("Microphone disconnected or stopped", session=session)
 
     assert stop_calls == [True]
     assert app.hotkey_manager.processing_calls == 1
@@ -1257,15 +1242,12 @@ def test_late_capture_error_does_not_strand_hotkey_after_manual_stop():
     app.notifications = FakeNotifications()
     app.hotkey_manager = FakeHotkeyManager()
     app.tray = FakeTray()
-    app._recording_limit_stop_lock = threading.Lock()
-    app._recording_limit_stop_started = False
-    app._recording_stop_lock = threading.Lock()
-    app._recording_stop_started = False
     stop_calls = []
     app._finish_recording_stop = lambda: stop_calls.append(True)
 
+    session = app._session
     stop_current(app)
-    app._on_capture_error("Microphone disconnected or stopped")
+    app._on_capture_error("Microphone disconnected or stopped", session=session)
 
     assert stop_calls == [True]
     assert app.hotkey_manager.processing_calls == 0
@@ -1288,7 +1270,7 @@ def test_media_resumes_only_after_successful_pause(
 ):
     app = make_app(segmenter=None, transcriber=FakeTranscriber())
     app.config.pause_media_while_recording = enabled
-    app._paused_media_source = "media.app"
+    app._session.paused_media_source = "media.app"
     app.notifications = FakeNotifications()
     app.notifications.notify_recording_started = lambda: None
     app.hotkey_manager = FakeHotkeyManager()
@@ -1323,13 +1305,12 @@ def test_media_resumes_only_after_successful_pause(
         stop_current(app)
     assert len(pauses) == int(enabled and playing and not recording_failed)
     assert plays == ["media.app"] * expected_plays
-    assert app._paused_media_source is None
+    assert app._session.paused_media_source is None
 
 
 def test_accepted_capture_error_cannot_stop_next_session(monkeypatch):
     app = make_app(segmenter=None, transcriber=FakeTranscriber())
     app.config.pause_media_while_recording = False
-    app._paused_media_source = None
     app.notifications = FakeNotifications()
     app.notifications.notify_recording_started = lambda: None
     app.hotkey_manager = FakeHotkeyManager()
@@ -1368,7 +1349,7 @@ def test_accepted_capture_error_cannot_stop_next_session(monkeypatch):
 
     assert not worker.is_alive()
     assert app.recorder.stop_calls == 1
-    assert app._recording_stop_started is False
+    assert app._session.stage is Stage.ACTIVE
     assert app.hotkey_manager.processing_calls == 0
     assert app.notifications.errors == []
     # The current session's error still claims and completes its stop.
@@ -1420,7 +1401,6 @@ def test_on_recording_start_leaves_recorder_reusable_after_failed_stream_start(
     app.notifications = FakeNotifications()
     app.notifications.notify_recording_started = lambda: None
     app.hotkey_manager = FakeHotkeyManager()
-    app._paused_media_source = None
     live_calls = []
     monkeypatch.setattr(app, "_start_live_transcription", lambda: None)
     monkeypatch.setattr(app, "_start_live_segmentation", lambda: None)
@@ -1465,7 +1445,7 @@ def test_on_recording_stop_finalizes_live_pipeline_and_resumes_media(
     app.logger = FakeLogger()
     app.hotkey_manager = FakeHotkeyManager()
     app.media_controller = FakeMediaController()
-    app._paused_media_source = "media.app"
+    app._session.paused_media_source = "media.app"
     app.live_transcript_accumulator = main_module.TranscriptAccumulator()
     app.live_transcript_accumulator.add_chunk(
         SimpleNamespace(segment_id=0, text="tail kept", latency_seconds=0.1)
@@ -1525,7 +1505,7 @@ def test_on_recording_stop_finalizes_live_pipeline_and_resumes_media(
 
 def test_clipboard_copy_does_not_wait_for_media_resume(monkeypatch):
     app = make_stop_app(make_audio_data())
-    app._paused_media_source = "media.app"
+    app._session.paused_media_source = "media.app"
     app.live_transcript_accumulator = main_module.TranscriptAccumulator()
     app.live_transcript_accumulator.add_chunk(
         SimpleNamespace(segment_id=0, text="hello", latency_seconds=0.1)
@@ -1592,8 +1572,8 @@ def make_stop_app(audio_data):
     app.logger = FakeLogger()
     app.hotkey_manager = FakeHotkeyManager()
     app.media_controller = FakeMediaController()
-    app._paused_media_source = None
-    app._overlay_session = 7
+    app._last_session_id = 7
+    app._session.id = 7
     app._stop_live_segmentation = lambda: None
     app._stop_live_transcription = lambda: None
     return app
@@ -1805,7 +1785,7 @@ def test_entrypoints_record_with_restricted_output(
     assert app.recorder.stop_calls == int(outcome != "start_failure")
     assert copies == (["Fallback text."] if outcome == "copied" else [])
     assert app.hotkey_manager.idle_calls == 1
-    assert app._session_active is False
+    assert app._session.stage is Stage.DONE
     assert not app.notifications.errors or outcome == "start_failure"
 
 
@@ -1980,7 +1960,7 @@ def test_cancel_capture_discards_session_and_resumes_media(
     audio = make_audio_data()
     audio.input_overflowed = input_overflowed
     app = make_stop_app(audio)
-    app._paused_media_source = "media.app"
+    app._session.paused_media_source = "media.app"
     copied = []
     monkeypatch.setattr(main_module, "copy_to_clipboard", copied.append)
 
@@ -2025,7 +2005,7 @@ def test_cancel_during_processing_waits_for_call_and_suppresses_delivery(
         assert entered.wait(2)
         app._on_recording_cancel(7)
         assert app.hotkey_manager.idle_calls == 0
-        assert app._session_active
+        assert app._session.stage is Stage.STOPPING
         assert overlay_calls[-1] == ("cancelled", 7, "")
         app._on_recording_cancel(7)
         assert app.recorder.stop_calls == 1
@@ -2104,7 +2084,7 @@ def test_exit_cancels_normal_stop_while_final_transcription_is_blocked(
     assert copied == []
     assert app.logger.entries == []
     assert app.hotkey_manager.idle_calls == 0
-    assert app._session_active is False
+    assert app._session.stage is Stage.DONE
     assert overlay_calls == [(main_module.PROCESSING, 7, ""), "close"]
 
 
@@ -2115,7 +2095,7 @@ def test_exit_capture_discards_queued_workers_and_restores_media_once(
     app = make_stop_app(make_audio_data())
     events = []
     queued_segments = [object()]
-    app._paused_media_source = "media.app"
+    app._session.paused_media_source = "media.app"
     app.hotkey_manager.unregister = lambda: None
     app.tray.stop = lambda: None
     app.recorder.stop_recording = lambda: (
@@ -2167,7 +2147,7 @@ def test_exit_capture_discards_queued_workers_and_restores_media_once(
     assert events.index("media.play") < events.index("vad.stop")
     assert events.index("media.play") < events.index("transcription.stop")
     assert queued_segments == []
-    assert app._paused_media_source is None
+    assert app._session.paused_media_source is None
     assert app.transcriber.audio_calls == []
     assert app.transcriber.segment_calls == []
     assert app.logger.entries == []
@@ -2252,7 +2232,7 @@ def test_exit_after_delivery_claim_finishes_copy_and_log_without_late_ui(
     exit_thread = None
     try:
         assert entered.wait(2)
-        assert app._delivery_started
+        assert app._session.stage is Stage.DELIVERING
         exit_thread = threading.Thread(target=exit_app)
         exit_thread.start()
         assert app._shutdown_event.wait(2)
@@ -2276,10 +2256,16 @@ def test_exit_after_delivery_claim_finishes_copy_and_log_without_late_ui(
 
 def test_stale_cancel_and_limit_do_not_claim_newer_session():
     app = make_stop_app(make_audio_data())
+    # Still ACTIVE, so only the identity check can reject its callbacks.
+    stale = Session(6, committed_request())
     app._on_recording_cancel(6)
-    app._handle_recording_limit_reached(60, session=6)
+    app._on_recording_limit_reached(60, session=stale)
+    app._handle_recording_limit_reached(60, session=stale)
+    app._on_capture_error("old stream stopped", session=stale)
     assert not app._cancel_event.is_set()
-    assert not app._recording_stop_started
+    assert app._session.stage is Stage.ACTIVE
+    assert not app._session.limit_stop_started
+    assert not app._session.capture_error
     assert app.recorder.stop_calls == 0
     assert app._can_cancel()
 
@@ -2388,12 +2374,12 @@ def test_cancel_or_exit_during_stream_open_closes_without_commit(
             if exit_app:
                 app.stop()
             else:
-                app._on_recording_cancel(app._overlay_session)
+                app._on_recording_cancel(app._session.id)
         except Exception as exc:
             errors.append(exc)
 
     def show(state, message=""):
-        overlay_calls.append((state, app._overlay_session, message))
+        overlay_calls.append((state, app._session.id, message))
 
     monkeypatch.setattr(app.recorder, "start_recording", start_stream, raising=False)
     monkeypatch.setattr(app, "_show_overlay", show)
@@ -2434,24 +2420,20 @@ def test_retired_hotkey_stop_does_not_cancel_or_finalize_next_attempt(
     if committed:
         assert old.commit_capture()
     old.request_stop()
-    app._current_request = old
-    app._cancel_event = old.cancelled
+    app._session = Session(7, old)
     app.hotkey_manager.request = old
 
     def replace_attempt():
         old.invalidate()
-        app._current_request = new
-        app._cancel_event = new.cancelled
+        app._session = Session(8, new)
         app.hotkey_manager.request = new
-        app._session_active = True
-        app._recording_stop_started = False
 
     if committed:
         claim = app._claim_recording_stop
 
-        def delayed_claim(**kwargs):
+        def delayed_claim(session):
             replace_attempt()
-            return claim(**kwargs)
+            return claim(session)
 
         monkeypatch.setattr(app, "_claim_recording_stop", delayed_claim)
     else:
@@ -2465,7 +2447,8 @@ def test_retired_hotkey_stop_does_not_cancel_or_finalize_next_attempt(
 
     app._on_recording_stop(old, committed)
 
-    assert app._current_request is new
+    assert app._session.request is new
+    assert app._session.stage is Stage.ACTIVE
     assert not new.cancelled.is_set()
     assert app.recorder.stop_calls == 0
     assert app.hotkey_manager.idle_calls == 0
@@ -2535,7 +2518,7 @@ def test_media_wait_cancel_or_exit_closes_capture_and_restores_late_pause(
         elif exit_app:
             app.stop()
         else:
-            app._on_recording_cancel(app._overlay_session)
+            app._on_recording_cancel(app._session.id)
 
     action = threading.Thread(target=stop_session)
     starter.start()
@@ -2623,7 +2606,7 @@ def test_capture_and_cue_precede_workers_and_blocked_media(overlay_calls):
 
     assert not starter.is_alive()
     assert not errors
-    assert app._session_active
+    assert app._session.stage is Stage.ACTIVE
     app._on_recording_stop(request, True)
 
     assert app.tray.statuses[-1] == "Ready"
@@ -2663,9 +2646,9 @@ def test_worker_setup_failure_keeps_capture_for_offline_processing(
     app._on_recording_start(request)
 
     assert request.capture_committed
-    assert app._session_active
+    assert app._session.stage is Stage.ACTIVE
     assert app.recorder.stop_calls == 0
-    assert app._live_pipeline_degraded
+    assert app._session.live_degraded_reason == "Live worker startup failed"
     assert app.notifications.errors == []
     stop_current(app)
 
@@ -2720,7 +2703,7 @@ def test_failed_start_does_not_release_session_claimed_by_cancellation(monkeypat
     def cancel():
         try:
             assert release_boundary.wait(2)
-            app._on_recording_cancel(app._overlay_session)
+            app._on_recording_cancel(app._session.id)
         except Exception as exc:
             errors.append(exc)
 
@@ -2738,7 +2721,7 @@ def test_failed_start_does_not_release_session_claimed_by_cancellation(monkeypat
         starter.join(2)
         assert not starter.is_alive()
         assert app._cancel_event.is_set()
-        assert app._session_active
+        assert app._session.stage is Stage.STOPPING
         assert app.hotkey_manager.idle_calls == 0
     finally:
         release_cleanup.set()
@@ -2747,7 +2730,7 @@ def test_failed_start_does_not_release_session_claimed_by_cancellation(monkeypat
     assert not canceller.is_alive()
     assert not errors
     assert app.hotkey_manager.idle_calls == 1
-    assert not app._session_active
+    assert app._session.stage is Stage.DONE
     assert app.recorder.stop_calls == 1
 
 
@@ -2805,7 +2788,7 @@ def test_statistics_clipboard_outcome_has_counts_without_text(
     usage_service, monkeypatch, copied
 ):
     app = make_app(None, FakeTranscriber())
-    app._stats_session = usage_service.start_session()
+    app._session.stats = usage_service.start_session()
     app.logger = FakeLogger(enabled=False)
     app.notifications = FakeNotifications()
     monkeypatch.setattr(main_module, "copy_to_clipboard", lambda _: copied)
@@ -2827,7 +2810,7 @@ def test_statistics_clipboard_outcome_has_counts_without_text(
 
 def test_training_row_shares_statistics_session_id(usage_service, monkeypatch):
     app = make_app(None, FakeTranscriber())
-    app._stats_session = usage_service.start_session()
+    app._session.stats = usage_service.start_session()
     app.logger = FakeLogger()
     app.notifications = FakeNotifications()
     monkeypatch.setattr(main_module, "copy_to_clipboard", lambda _: True)
@@ -2850,7 +2833,7 @@ def test_statistics_separates_normal_routing_from_error_fallback(
         error=RuntimeError("private raw exception") if segmentation_error else None
     )
     app = make_app(segmenter, FakeTranscriber())
-    app._stats_session = usage_service.start_session()
+    app._session.stats = usage_service.start_session()
     app.logger = FakeLogger(enabled=False)
     app.notifications = FakeNotifications()
     app.hotkey_manager = FakeHotkeyManager()
@@ -2873,7 +2856,7 @@ def test_statistics_files_unexpected_finalize_error_under_finalization(
     app = make_app(None, FakeTranscriber())
     app.tray = FakeTray()
     app.hotkey_manager = FakeHotkeyManager()
-    app._stats_session = usage_service.start_session()
+    app._session.stats = usage_service.start_session()
 
     def fail_finalize():
         raise RuntimeError("cleanup bug")
@@ -2896,8 +2879,8 @@ def test_statistics_capture_stage_fails_after_mid_recording_mic_error(
     app = make_app(None, FakeTranscriber())
     app.recorder = FakeRecorder(make_audio_data())
     app.tray = FakeTray()
-    app._stats_session = usage_service.start_session()
-    app._stats_capture_error = capture_error
+    app._session.stats = usage_service.start_session()
+    app._session.capture_error = capture_error
     for name in (
         "_show_overlay",
         "_resume_owned_media",
@@ -2907,7 +2890,7 @@ def test_statistics_capture_stage_fails_after_mid_recording_mic_error(
     ):
         monkeypatch.setattr(app, name, lambda *a, **k: None)
     app._stop_and_finalize_session()
-    app._stats_session.finish("success")
+    app._session.stats.finish("success")
     row = usage_service.export_rows().result(timeout=3)[0]
     assert row["stage_capture_outcome"] == ("failed" if capture_error else "success")
 
@@ -2926,7 +2909,7 @@ def test_statistics_counts_one_transcription_failure_once(
     from src.observations import emit_observation
 
     app = make_app(None, FakeTranscriber())
-    app._stats_session = usage_service.start_session()
+    app._session.stats = usage_service.start_session()
     app.notifications = FakeNotifications()
     app.hotkey_manager = FakeHotkeyManager()
 
@@ -2952,7 +2935,7 @@ def test_statistics_counts_one_transcription_failure_once(
 def test_statistics_disabled_cleanup_is_off_without_an_issue(usage_service):
     app = make_app(None, FakeTranscriber())
     collector = usage_service.start_session()
-    app._stats_session = collector
+    app._session.stats = collector
     app._stats_observer()(
         {
             "stage": "llm_cleanup",
@@ -2975,7 +2958,7 @@ def test_statistics_observer_classifies_recovered_cleanup_and_uses_fixed_collect
 ):
     app = make_app(None, FakeTranscriber())
     first = usage_service.start_session()
-    app._stats_session = first
+    app._session.stats = first
     observer = app._stats_observer()
     observer(
         {
@@ -2988,7 +2971,7 @@ def test_statistics_observer_classifies_recovered_cleanup_and_uses_fixed_collect
         }
     )
     first.finish("success")
-    app._stats_session = usage_service.start_session()
+    app._session.stats = usage_service.start_session()
     observer(
         {
             "stage": "whisper_live",
@@ -3016,7 +2999,7 @@ def test_statistics_failure_does_not_prevent_clipboard_delivery(monkeypatch):
         issue = finish = stage
 
     app = make_app(None, FakeTranscriber())
-    app._stats_session = BrokenCollector()
+    app._session.stats = BrokenCollector()
     app.logger = FakeLogger(enabled=False)
     app.notifications = FakeNotifications()
     deliveries = []
