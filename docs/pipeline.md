@@ -141,8 +141,9 @@ backend, but waits for an active stream to close before doing so. An idle
 ready stream closes on Refresh and reopens at the next recording.
 Stream status queries share the backend lock with stream closure and refresh.
 A failed status query ends capture through the same audio-preserving error path
-as an unexpected stream stop. Capture-error callbacks carry the originating
-session number so a delayed error cannot finalize a newer recording.
+as an unexpected stream stop. Capture-error and duration-limit callbacks are
+bound to the session that registered them, so a delayed error cannot finalize
+a newer recording.
 
 Input overflow is handled separately from a stopped stream. The callback latches
 an `input_overflowed` flag for the current recording and continues storing and
