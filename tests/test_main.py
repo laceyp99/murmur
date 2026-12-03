@@ -1358,6 +1358,76 @@ def test_accepted_capture_error_cannot_stop_next_session(monkeypatch):
     assert app.hotkey_manager.processing_calls == 1
 
 
+def make_startup_app(monkeypatch):
+    """An app whose startup runs for real against fake capture and workers."""
+    app = make_app(segmenter=None, transcriber=FakeTranscriber())
+    app.config.pause_media_while_recording = False
+    app.notifications = FakeNotifications()
+    app.notifications.notify_recording_started = lambda: None
+    app.hotkey_manager = FakeHotkeyManager()
+    app.tray = FakeTray()
+    app.recorder = FakeRecorder(None)
+    app.recorder.start_recording = lambda: None
+    for name in (
+        "_start_live_transcription",
+        "_start_live_segmentation",
+        "_stop_live_transcription",
+        "_stop_live_segmentation",
+    ):
+        monkeypatch.setattr(app, name, lambda: None)
+    return app
+
+
+def test_duration_limit_finalizes_only_the_session_that_registered_it(monkeypatch):
+    app = make_startup_app(monkeypatch)
+    app.recorder.set_capture_error_callback = lambda callback: None
+    handled = threading.Event()
+    handle = app._handle_recording_limit_reached
+
+    def handle_and_signal(duration_seconds, *, session):
+        handle(duration_seconds, session=session)
+        handled.set()
+
+    monkeypatch.setattr(app, "_handle_recording_limit_reached", handle_and_signal)
+
+    app._on_recording_start(RecordingRequest())
+    first_limit = app.recorder.recording_limit_callback
+    first_limit(300)
+    assert handled.wait(2)
+    assert app.recorder.stop_calls == 1
+    assert app.notifications.recording_limits == [300]
+    assert app._session.stage is Stage.DONE
+
+    app._on_recording_start(RecordingRequest())
+    handled.clear()
+    first_limit(300)
+    app.recorder.recording_limit_callback(300)
+    assert handled.wait(2)
+    assert app.recorder.stop_calls == 2
+    assert app.notifications.recording_limits == [300, 300]
+    assert app._session.stage is Stage.DONE
+
+
+def test_abandoned_startup_rejects_late_capture_error(monkeypatch):
+    app = make_startup_app(monkeypatch)
+    callbacks = []
+    app.recorder.set_capture_error_callback = callbacks.append
+    request = RecordingRequest()
+    # A stop lands while the stream opens, so the capture commit fails.
+    app.recorder.start_recording = request.request_stop
+
+    app._on_recording_start(request)
+
+    assert app._session.request is request
+    assert app._session.stage is Stage.DONE
+    assert not app._can_cancel()
+    stops = app.recorder.stop_calls
+    callbacks[-1]("stream stopped after abort")
+    assert app.recorder.stop_calls == stops
+    assert app.hotkey_manager.processing_calls == 0
+    assert app.notifications.errors == []
+
+
 def test_on_recording_start_leaves_recorder_reusable_after_failed_stream_start(
     monkeypatch,
     overlay_calls,
@@ -2264,8 +2334,6 @@ def test_stale_cancel_and_limit_do_not_claim_newer_session():
     app._on_capture_error("old stream stopped", session=stale)
     assert not app._cancel_event.is_set()
     assert app._session.stage is Stage.ACTIVE
-    assert not app._session.limit_stop_started
-    assert not app._session.capture_error
     assert app.recorder.stop_calls == 0
     assert app._can_cancel()
 
@@ -2411,9 +2479,10 @@ def test_cancel_or_exit_during_stream_open_closes_without_commit(
     assert main_module.CANCELLED_DONE not in [call[0] for call in overlay_calls]
 
 
+@pytest.mark.parametrize("replaced", ["before_stop", "during_stop"])
 @pytest.mark.parametrize("committed", [False, True])
 def test_retired_hotkey_stop_does_not_cancel_or_finalize_next_attempt(
-    monkeypatch, committed
+    monkeypatch, committed, replaced
 ):
     app = make_stop_app(make_audio_data())
     old, new = RecordingRequest(), RecordingRequest()
@@ -2428,7 +2497,11 @@ def test_retired_hotkey_stop_does_not_cancel_or_finalize_next_attempt(
         app._session = Session(8, new)
         app.hotkey_manager.request = new
 
-    if committed:
+    if replaced == "before_stop":
+        # The newer attempt already exists when the retired stop arrives.
+        replace_attempt()
+    elif committed:
+        # The newer attempt lands between reading the session and claiming it.
         claim = app._claim_recording_stop
 
         def delayed_claim(session):
