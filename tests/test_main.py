@@ -1428,6 +1428,48 @@ def test_abandoned_startup_rejects_late_capture_error(monkeypatch):
     assert app.notifications.errors == []
 
 
+def test_mic_error_between_commit_and_cue_suppresses_recording_cue(
+    monkeypatch, overlay_calls
+):
+    app = make_startup_app(monkeypatch)
+    callbacks, cues, errors = [], [], []
+    app.recorder.set_capture_error_callback = callbacks.append
+    app.notifications.notify_recording_started = lambda: cues.append(True)
+    claimed = threading.Event()
+    app.hotkey_manager.set_processing = claimed.set
+    request = RecordingRequest()
+    commit = request.commit_capture
+
+    def report_error():
+        try:
+            callbacks[-1]("Microphone disconnected or stopped")
+        except Exception as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=report_error)
+
+    def commit_then_fail():
+        committed = commit()
+        # The open stream fails after commit but before startup shows its cue.
+        worker.start()
+        assert claimed.wait(2)
+        return committed
+
+    request.commit_capture = commit_then_fail
+    app._on_recording_start(request)
+    worker.join(2)
+
+    assert not worker.is_alive()
+    assert errors == []
+    assert cues == []
+    assert "Recording..." not in app.tray.statuses
+    assert main_module.RECORDING not in [
+        call[0] for call in overlay_calls if isinstance(call, tuple)
+    ]
+    assert app.recorder.stop_calls == 1
+    assert app._session.stage is Stage.DONE
+
+
 def test_on_recording_start_leaves_recorder_reusable_after_failed_stream_start(
     monkeypatch,
     overlay_calls,
@@ -2077,6 +2119,8 @@ def test_cancel_during_processing_waits_for_call_and_suppresses_delivery(
         assert app.hotkey_manager.idle_calls == 0
         assert app._session.stage is Stage.STOPPING
         assert overlay_calls[-1] == ("cancelled", 7, "")
+        # Still STOPPING, but the tray must not offer a second cancel.
+        assert not app._can_cancel()
         app._on_recording_cancel(7)
         assert app.recorder.stop_calls == 1
     finally:
@@ -2156,6 +2200,8 @@ def test_exit_cancels_normal_stop_while_final_transcription_is_blocked(
     assert app.hotkey_manager.idle_calls == 0
     assert app._session.stage is Stage.DONE
     assert overlay_calls == [(main_module.PROCESSING, 7, ""), "close"]
+    # Exit lost the stop claim to the normal stop, so it must not finalize again.
+    assert app.recorder.stop_calls == 1
 
 
 @pytest.mark.parametrize("play_result", [False, "raises"])
@@ -2952,8 +2998,9 @@ def test_statistics_capture_stage_fails_after_mid_recording_mic_error(
     app = make_app(None, FakeTranscriber())
     app.recorder = FakeRecorder(make_audio_data())
     app.tray = FakeTray()
+    app.notifications = FakeNotifications()
+    app.hotkey_manager = FakeHotkeyManager()
     app._session.stats = usage_service.start_session()
-    app._session.capture_error = capture_error
     for name in (
         "_show_overlay",
         "_resume_owned_media",
@@ -2962,7 +3009,10 @@ def test_statistics_capture_stage_fails_after_mid_recording_mic_error(
         "_finalize_recording",
     ):
         monkeypatch.setattr(app, name, lambda *a, **k: None)
-    app._stop_and_finalize_session()
+    if capture_error:
+        app._on_capture_error("Microphone disconnected", session=app._session)
+    else:
+        stop_current(app)
     app._session.stats.finish("success")
     row = usage_service.export_rows().result(timeout=3)[0]
     assert row["stage_capture_outcome"] == ("failed" if capture_error else "success")
