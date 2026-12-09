@@ -7,6 +7,14 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-03
+
+### Changed
+
+- Internal cleanup of how Murmur tracks each dictation from hotkey press to
+  copied text. Recording, cancel, Exit, and the duration limit behave the same
+  as before.
+
 ## [0.2.5] - 2026-12-01
 
 ### Changed

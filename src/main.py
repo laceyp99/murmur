@@ -29,6 +29,7 @@ from .recording_overlay import (
     RECORDING,
     SUCCESS,
 )
+from .session import Session, Stage
 from .transcription import FinalTranscript, Transcriber
 from .transcription_live import (
     LiveSegmentLike,
@@ -68,9 +69,10 @@ class MurmurApp:
     5. Notify user
     """
 
-    # Session number sent with overlay requests so late events cannot replace
-    # a newer session's state.
-    _overlay_session = 0
+    # The latest accepted attempt. It stays set, at Stage.DONE, once torn down.
+    _session: Session | None = None
+    # Last id handed out; the overlay compares ids to drop late older requests.
+    _last_session_id = 0
     _overlay_shown = False
 
     def __init__(self, preload_model: bool = True):
@@ -83,7 +85,6 @@ class MurmurApp:
         configure_windows_app_identity()
         self.config = get_config()
         self.recorder = AudioRecorder()
-        self._set_recording_limit_callback()
         self.transcriber = Transcriber()
         self.segmenter: WebRTCVADSegmenter | None = None
         self.live_segmenter: LiveVADSegmentationWorker | None = None
@@ -97,7 +98,6 @@ class MurmurApp:
         except Exception:
             self._usage_stats = None
             print("Warning: Usage statistics are unavailable.")
-        self._stats_session = None
         self.tray = TrayManager(
             on_exit_callback=self.stop,
             on_cancel_callback=self._on_recording_cancel,
@@ -112,22 +112,13 @@ class MurmurApp:
         self._ollama_warmup_thread: threading.Thread | None = None
 
         self._running = False
-        # Source app id of the media session this attempt paused, if any.
-        self._paused_media_source: str | None = None
         self._vad_disabled_reason: str | None = None
         self._live_vad_disabled_reason: str | None = None
-        self._live_pipeline_degraded = False
-        self._live_pipeline_degraded_reason: str | None = None
-        self._recording_limit_stop_started = False
-        self._recording_limit_stop_lock = threading.Lock()
-        self._recording_stop_started = False
+        # Guards session stage changes and the UI feedback that goes with them.
         self._recording_stop_lock = threading.RLock()
+        # Serializes startup and finalization so attempts never overlap.
         self._lifecycle_lock = threading.RLock()
-        self._cancel_event = threading.Event()
-        self._session_active = False
-        self._delivery_started = False
         self._shutdown_event = threading.Event()
-        self._current_request: RecordingRequest | None = None
 
         from .settings_gui import set_overlay_cancel_callback
 
@@ -143,15 +134,19 @@ class MurmurApp:
         except OSError as exc:
             print(f"Warning: Could not sync Start with Windows: {exc}")
 
-    def _set_recording_limit_callback(self) -> None:
-        """Register app handling for recorder duration-limit events."""
-        setter = getattr(self.recorder, "set_recording_limit_callback", None)
-        if setter is not None:
-            setter(self._on_recording_limit_reached)
+    @property
+    def _cancel_event(self) -> threading.Event:
+        """The latest session's cancel flag, or a never-set flag before any."""
+        session = self._session
+        return session.cancelled if session is not None else threading.Event()
+
+    def _stats_collector(self):
+        session = self._session
+        return session.stats if session is not None else None
 
     def _stats(self, method, *args, **kwargs):
         """Keep optional metadata collection outside dictation's failure path."""
-        collector = getattr(self, "_stats_session", None)
+        collector = self._stats_collector()
         if collector is not None:
             try:
                 getattr(collector, method)(*args, **kwargs)
@@ -160,7 +155,7 @@ class MurmurApp:
 
     def _stats_observer(self):
         """Capture this collector so late observations cannot target a new session."""
-        collector = getattr(self, "_stats_session", None)
+        collector = self._stats_collector()
         if collector is None:
             return None
 
@@ -357,11 +352,11 @@ class MurmurApp:
         self._close_overlay()
         self.hotkey_manager.stop_requests()
         with self._recording_stop_lock:
-            if self._session_active and not self._delivery_started:
-                self._cancel_event.set()
+            session = self._session
+            if session is not None and session.cancellable:
+                session.cancelled.set()
                 self._cancel_live_workers()
-                should_stop = not self._recording_stop_started
-                self._recording_stop_started = True
+                should_stop = session.claim_stop()
             else:
                 should_stop = False
         self._running = False
@@ -408,25 +403,16 @@ class MurmurApp:
         with self._recording_stop_lock:
             if self._startup_abandoned(request):
                 return
-            self._current_request = request
-            self._recording_stop_started = False
-            self._overlay_session += 1
-            session = self._overlay_session
-            self._cancel_event = request.cancelled
-            self._session_active = True
-            self._delivery_started = False
-        self._stats_session = None
+            self._last_session_id += 1
+            session = Session(self._last_session_id, request)
+            self._session = session
         service = getattr(self, "_usage_stats", None)
         if service is not None:
             try:
-                self._stats_session = service.start_session()
+                session.stats = service.start_session()
             except Exception:
                 print("Warning: Could not begin usage statistics.")
-        self._stats_capture_error = False
         preparation_started = time.perf_counter()
-        self._live_pipeline_degraded = False
-        self._live_pipeline_degraded_reason = None
-        self._recording_limit_stop_started = False
         self.recorder.set_capture_error_callback(
             lambda message: self._on_capture_error(message, session=session)
         )
@@ -435,10 +421,9 @@ class MurmurApp:
         )
         self.tray.set_status("Preparing...")
 
-        self._paused_media_source = None
         try:
             if self._startup_abandoned(request):
-                self._abort_startup()
+                self._abort_startup(session)
                 return
             # Capture first. Optional preparation must not delay the microphone.
             self.recorder.start_recording()
@@ -452,7 +437,7 @@ class MurmurApp:
             if self._shutdown_event.is_set() or not request.commit_capture():
                 with contextlib.suppress(Exception):
                     self.recorder.stop_recording()
-                self._abort_startup()
+                self._abort_startup(session)
                 return
         except Exception as e:
             self._stats("issue", "preparation", "capture_start_failed")
@@ -468,17 +453,16 @@ class MurmurApp:
                 self.tray.set_status("Error")
                 self._show_overlay(ERROR, OVERLAY_START_FAILED)
             with self._recording_stop_lock:
-                if not self._cancel_event.is_set():
-                    self._session_active = False
-                    if self._current_request is request:
-                        self._current_request = None
+                # A cancel that claimed this session releases the hotkey itself.
+                if not session.cancelled.is_set():
+                    session.finish()
                     self.hotkey_manager.set_idle()
             return
 
         # Show capture before worker setup or media calls. A concurrent cancel
         # must not be replaced by a late recording cue.
         with self._recording_stop_lock:
-            if self._startup_abandoned(request) or self._recording_stop_started:
+            if self._startup_abandoned(request) or session.stage is not Stage.ACTIVE:
                 return
             print("Recording started...")
             self.notifications.notify_recording_started()
@@ -499,10 +483,10 @@ class MurmurApp:
         self._start_ollama_warmup()
 
         if self.config.pause_media_while_recording and self._media_pause_allowed(
-            request
+            session
         ):
             thread = threading.Thread(
-                target=self._pause_media_for_session, args=(request,), daemon=True
+                target=self._pause_media_for_session, args=(session,), daemon=True
             )
             # Track before starting so teardown always joins a running pause.
             self._media_pause_thread = thread
@@ -512,25 +496,24 @@ class MurmurApp:
                 self._media_pause_thread = None
                 print("Warning: Could not start media pause worker")
 
-    def _media_pause_allowed(self, request: RecordingRequest) -> bool:
+    def _media_pause_allowed(self, session: Session) -> bool:
         """Do not start a media pause after this recording has begun stopping."""
         with self._recording_stop_lock:
             return (
-                self._current_request is request
-                and self._session_active
-                and not self._recording_stop_started
-                and not self._startup_abandoned(request)
+                self._session is session
+                and session.stage is Stage.ACTIVE
+                and not self._startup_abandoned(session.request)
             )
 
-    def _pause_media_for_session(self, request: RecordingRequest) -> None:
+    def _pause_media_for_session(self, session: Session) -> None:
         """Pause in the background; teardown joins before restoring playback."""
         try:
-            if not self._media_pause_allowed(request):
+            if not self._media_pause_allowed(session):
                 return
             playing = self.media_controller.is_media_playing()
-            if playing and self._media_pause_allowed(request):
-                self._paused_media_source = self.media_controller.pause()
-                if self._paused_media_source is None:
+            if playing and self._media_pause_allowed(session):
+                session.paused_media_source = self.media_controller.pause()
+                if session.paused_media_source is None:
                     print("Warning: Failed to pause media playback")
                     self.notifications.notify(
                         "murmur", "Could not pause media playback"
@@ -539,13 +522,14 @@ class MurmurApp:
             print("Warning: Failed to pause media playback")
             self.notifications.notify("murmur", "Could not pause media playback")
 
-    def _abort_startup(self) -> None:
+    def _abort_startup(self, session: Session) -> None:
         """Undo a cancelled startup; the cancel owner releases the hotkey."""
         self._cancel_live_workers()
         self._resume_owned_media()
         self._stop_live_transcription()
         self._stop_live_segmentation()
-        self._session_active = False
+        with self._recording_stop_lock:
+            session.finish()
         self._stats("finish", "cancelled")
 
     def _resume_owned_media(self) -> None:
@@ -556,10 +540,11 @@ class MurmurApp:
             # Capture is closed before joining. Wait for a late successful pause
             # so it cannot affect the next session or leave playback paused.
             thread.join()
-        source_id = self._paused_media_source
-        if source_id is None:
+        session = self._session
+        source_id = session.paused_media_source if session is not None else None
+        if session is None or source_id is None:
             return
-        self._paused_media_source = None
+        session.paused_media_source = None
         try:
             if not self.media_controller.play(source_id):
                 print("Warning: Failed to resume media playback")
@@ -592,14 +577,19 @@ class MurmurApp:
         return self._get_cancel_session() is not None
 
     def _get_cancel_session(self) -> int | None:
-        """Capture session identity before a tray request leaves the UI thread."""
+        """Capture the session id before a tray request leaves the UI thread.
+
+        The tray and overlay hold ids, not Session objects, so both UI cancel
+        paths share one `_on_recording_cancel(session_id)` signature.
+        """
         with self._recording_stop_lock:
+            session = self._session
             if (
-                self._session_active
-                and not self._delivery_started
-                and not self._cancel_event.is_set()
+                session is not None
+                and session.cancellable
+                and not session.cancelled.is_set()
             ):
-                return self._overlay_session
+                return session.id
             return None
 
     def _can_restart_to_update(self) -> bool:
@@ -633,7 +623,7 @@ class MurmurApp:
 
     def _on_recording_cancel(
         self,
-        session: int | None = None,
+        session_id: int | None = None,
         *,
         pending_request: RecordingRequest | None = None,
     ) -> None:
@@ -644,29 +634,25 @@ class MurmurApp:
         with self._recording_stop_lock:
             if pending_request is not None and not pending_request.is_active:
                 return
+            session = self._session
             if (
-                not self._session_active
-                or self._delivery_started
-                or (session is not None and session != self._overlay_session)
+                session is None
+                or not session.cancellable
+                or (session_id is not None and session_id != session.id)
             ):
                 if (
                     pending_request is not None
-                    and not self._session_active
+                    and (session is None or session.stage is Stage.DONE)
                     and not self._shutdown_event.is_set()
                 ):
                     # Startup never began or already backed out; release the hotkey.
-                    self._current_request = None
                     self.tray.set_status("Ready")
                     self.hotkey_manager.set_idle()
                 return
-            self._cancel_event.set()
-            owns_stop = not self._recording_stop_started
-            self._recording_stop_started = True
+            session.cancelled.set()
+            owns_stop = session.claim_stop()
             self.hotkey_manager.set_processing()
-            committed = (
-                self._current_request is None or self._current_request.capture_committed
-            )
-            if committed:
+            if session.request.capture_committed:
                 self.tray.set_status("Cancelled")
                 self._show_overlay(CANCELLED)
             # Keep feedback and discard requests ahead of the owner's Ready event.
@@ -684,23 +670,20 @@ class MurmurApp:
         """Handle recording stop via hotkey."""
         if not committed:
             self._on_recording_cancel(pending_request=request)
-        elif self._claim_recording_stop(request=request):
+            return
+        session = self._session
+        # A stop delayed past this request's session no longer owns it.
+        if (
+            session is not None
+            and session.request is request
+            and self._claim_recording_stop(session)
+        ):
             self._finish_recording_stop()
 
-    def _claim_recording_stop(
-        self, *, session: int | None = None, request: RecordingRequest | None = None
-    ) -> bool:
+    def _claim_recording_stop(self, session: Session) -> bool:
         """Allow only one stop path to finalize the current recording."""
         with self._recording_stop_lock:
-            # A stop delayed past this request's session no longer owns it.
-            if request is not None and self._current_request is not request:
-                return False
-            if self._recording_stop_started or (
-                session is not None and session != self._overlay_session
-            ):
-                return False
-            self._recording_stop_started = True
-        return True
+            return self._session is session and session.claim_stop()
 
     def _finish_recording_stop(self) -> None:
         """Stop capture and finalize its buffered audio."""
@@ -721,17 +704,15 @@ class MurmurApp:
                 # All worker/model work is done before another session is allowed.
                 self.live_transcript_accumulator = None
                 with self._recording_stop_lock:
-                    if (
-                        self._cancel_event.is_set()
-                        and not self._shutdown_event.is_set()
-                        and (
-                            self._current_request is None
-                            or self._current_request.capture_committed
-                        )
-                    ):
-                        self._show_overlay(CANCELLED_DONE)
-                    self._session_active = False
-                    self._current_request = None
+                    session = self._session
+                    if session is not None:
+                        if (
+                            session.cancelled.is_set()
+                            and not self._shutdown_event.is_set()
+                            and session.request.capture_committed
+                        ):
+                            self._show_overlay(CANCELLED_DONE)
+                        session.finish()
                     if not self._shutdown_event.is_set():
                         self.tray.set_status("Ready")
                         self.hotkey_manager.set_idle()
@@ -751,9 +732,7 @@ class MurmurApp:
                 self._stats(
                     "stage",
                     "capture",
-                    "failed"
-                    if getattr(self, "_stats_capture_error", False)
-                    else "success",
+                    "failed" if self._capture_failed() else "success",
                     audio_data.duration,
                 )
             if audio_data is not None and not self._cancel_event.is_set():
@@ -779,24 +758,24 @@ class MurmurApp:
             self._stats("issue", "capture", "no_audio", category="routing")
             self._stats(
                 "finish",
-                "failed"
-                if getattr(self, "_stats_capture_error", False)
-                else "no_speech",
+                "failed" if self._capture_failed() else "no_speech",
             )
             print("Warning: No audio data captured.")
             self._show_overlay(ERROR, OVERLAY_NO_AUDIO)
 
+    def _capture_failed(self) -> bool:
+        session = self._session
+        return session is not None and session.capture_error
+
     def _on_recording_limit_reached(
-        self, duration_seconds: float, *, session: int | None = None
+        self, duration_seconds: float, *, session: Session
     ) -> None:
         """Handle the recorder reaching max duration from the audio callback."""
         with self._recording_stop_lock:
-            if session is not None and session != self._overlay_session:
+            # One worker per session; the worker still has to win the stop claim.
+            if self._session is not session or session.limit_stop_started:
                 return
-        with self._recording_limit_stop_lock:
-            if self._recording_limit_stop_started:
-                return
-            self._recording_limit_stop_started = True
+            session.limit_stop_started = True
 
         thread = threading.Thread(
             target=self._handle_recording_limit_reached,
@@ -807,10 +786,10 @@ class MurmurApp:
         thread.start()
 
     def _handle_recording_limit_reached(
-        self, duration_seconds: float, *, session: int | None = None
+        self, duration_seconds: float, *, session: Session
     ) -> None:
         """Notify the user and finalize a recording stopped by the duration cap."""
-        if not self._claim_recording_stop(session=session):
+        if not self._claim_recording_stop(session):
             return
         print(
             "Maximum recording duration reached "
@@ -820,11 +799,11 @@ class MurmurApp:
         self.hotkey_manager.set_processing()
         self._finish_recording_stop()
 
-    def _on_capture_error(self, message: str, *, session: int | None = None) -> None:
+    def _on_capture_error(self, message: str, *, session: Session) -> None:
         """Finalize buffered audio after a microphone stream stops unexpectedly."""
-        if not self._claim_recording_stop(session=session):
+        if not self._claim_recording_stop(session):
             return
-        self._stats_capture_error = True
+        session.capture_error = True
         self._stats("issue", "capture", "capture_failed")
         self.notifications.notify_error(
             f"{message}. Recording ended early; finalizing captured audio."
@@ -847,12 +826,12 @@ class MurmurApp:
                 "Finalizing captured audio; transcript may be incomplete."
             )
         self._stats("update", reached_transcription=True, transcription_route="live")
-        if self._live_pipeline_degraded:
+        session = self._session
+        degraded_reason = session.live_degraded_reason if session is not None else None
+        if degraded_reason is not None:
             self._stats("update", error_fallback=True)
             self._stats("issue", "live_whisper", "live_degraded")
-            reason = (
-                self._live_pipeline_degraded_reason or "Live transcription degraded"
-            )
+            reason = degraded_reason or "Live transcription degraded"
             print(
                 f"Warning: {reason}. Recomputing final transcript from the full recording."
             )
@@ -1018,9 +997,9 @@ class MurmurApp:
         text = transcript.text
         with self._recording_stop_lock:
             check_cancelled(self._cancel_event)
-            if self._delivery_started:
+            session = self._session
+            if session is None or not session.claim_delivery():
                 return
-            self._delivery_started = True
         if not text:
             self._stats("finish", "no_speech")
             print("Warning: No speech detected.")
@@ -1052,9 +1031,7 @@ class MurmurApp:
             cleanup_input=transcript.cleanup_input,
             cleanup_status=transcript.cleanup_status,
             cleanup_model=transcript.cleanup_model,
-            session_id=getattr(
-                getattr(self, "_stats_session", None), "session_id", None
-            ),
+            session_id=getattr(self._stats_collector(), "session_id", None),
         )
         if self._shutdown_event.is_set():
             return
@@ -1099,7 +1076,10 @@ class MurmurApp:
 
             if state != HIDDEN:
                 self._overlay_shown = True
-            request_overlay_state(state, self._overlay_session, message)
+            session = self._session
+            request_overlay_state(
+                state, session.id if session is not None else 0, message
+            )
         except Exception:
             print("Recording overlay request failed.")
 
@@ -1291,11 +1271,11 @@ class MurmurApp:
 
     def _on_live_pipeline_degraded(self, message: str) -> None:
         """Mark the live pipeline degraded and record it once per recording."""
-        if self._live_pipeline_degraded:
+        session = self._session
+        if session is None or session.live_degraded_reason is not None:
             return
 
-        self._live_pipeline_degraded = True
-        self._live_pipeline_degraded_reason = message
+        session.live_degraded_reason = message
         print(f"Warning: {message}")
 
     def _on_live_block_callback_error(self, exc: Exception) -> None:
