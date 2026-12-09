@@ -6,8 +6,8 @@ repo_name: laceyp99/murmur
 docs_dir: docs
 
 # Mermaid rendering needs MkDocs Material plus pymdown-extensions.
-# Install with:
-#   python -m pip install mkdocs-material pymdown-extensions
+# Serve with:
+#   uv run --only-group docs mkdocs serve
 theme:
   name: material
   language: en

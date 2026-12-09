@@ -96,9 +96,12 @@ def test_compares_windows_revision_component():
     ("title", "labels"),
     [
         (f"{kind}: maintenance", "[]")
-        for kind in ["test", "ci", "docs", "style", "chore"]
+        for kind in ["test", "ci", "docs", "style", "chore", "build"]
     ]
-    + [("feat: improve dictation", '["skip-release"]')],
+    + [
+        ("build(deps): bump the python-dependencies group", "[]"),
+        ("feat: improve dictation", '["skip-release"]'),
+    ],
 )
 def test_skips_maintenance_without_reading_project(
     tmp_path, monkeypatch, title, labels

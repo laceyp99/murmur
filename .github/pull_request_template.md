@@ -4,11 +4,11 @@ Briefly describe the change and the user-facing impact.
 
 # Validation
 
-- [ ] `python -m pip install -e .[dev]`
-- [ ] `ruff format --check .`
-- [ ] `ruff check .`
-- [ ] `ty check --python venv`
-- [ ] `pytest`
+- [ ] `uv sync --locked --extra dev`
+- [ ] `uv run ruff format --check .`
+- [ ] `uv run ruff check .`
+- [ ] `uv run ty check`
+- [ ] `uv run pytest`
 
 # Notes
 

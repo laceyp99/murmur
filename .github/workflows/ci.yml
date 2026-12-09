@@ -46,16 +46,14 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Install the Ruff version pinned in pyproject.toml
         shell: bash
         run: |
-          ruff_pin=$(python -c "import tomllib; print(next(d for d in tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']['dev'] if d.startswith('ruff==')))")
-          python -m pip install "$ruff_pin"
+          ruff_pin=$(uv run --no-project python -c "import tomllib; print(next(d for d in tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']['dev'] if d.startswith('ruff==')))")
+          uv tool install "$ruff_pin"
 
       - name: Check formatting
         run: ruff format --check .
@@ -70,17 +68,17 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
-      # Pinned so an upstream MkDocs release cannot break unrelated pull requests.
+      # The docs group skips murmur and torch. uv.lock pins MkDocs and
+      # everything it depends on, so an upstream release cannot break
+      # unrelated pull requests.
       - name: Install MkDocs
-        run: python -m pip install mkdocs==1.6.1 mkdocs-material==9.7.7 pymdown-extensions==12.1
+        run: uv sync --locked --only-group docs
 
       - name: Build documentation
-        run: python -m mkdocs build --strict
+        run: uv run --no-sync mkdocs build --strict
 
   test:
     needs: guardrails
@@ -111,25 +109,21 @@ jobs:
           pactl load-module module-null-sink sink_name=dummy
           pactl info
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
+      # --locked fails when uv.lock is out of date with pyproject.toml.
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+        run: uv sync --locked --extra dev
 
       - name: Run tests
-        run: pytest
+        run: uv run --no-sync pytest
 
       # Windows only: the winrt imports do not resolve on other platforms.
       - name: Check types
         if: runner.os == 'Windows'
-        shell: bash
-        run: ty check --python "$(python -c 'import sys; print(sys.executable)')"
+        run: uv run --no-sync ty check
 
       - name: Check wheel install
         if: runner.os == 'Windows'
-        run: python tools/check_wheel_install.py
+        run: uv run --no-sync python tools/check_wheel_install.py

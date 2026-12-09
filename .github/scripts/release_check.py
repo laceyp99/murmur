@@ -9,7 +9,8 @@ A non-skip pull request must:
    the new version. The release workflow publishes that section as release notes.
 
 Pull requests are skipped when they carry the ``skip-release`` label or use a
-Conventional Commit title whose type is test, ci, docs, style, or chore. The
+Conventional Commit title whose type is test, ci, docs, style, chore, or build.
+Build covers dependency and tooling updates, which ship with the next release. The
 script is intentionally stdlib-only so CI can run it without environment setup.
 """
 
@@ -29,7 +30,7 @@ CHANGELOG_PATH = "CHANGELOG.md"
 PYPROJECT_PATH = "pyproject.toml"
 
 SKIP_LABEL = "skip-release"
-SKIP_TYPES = {"test", "ci", "docs", "style", "chore"}
+SKIP_TYPES = {"test", "ci", "docs", "style", "chore", "build"}
 
 CONVENTIONAL_TITLE = re.compile(r"^(?P<type>[a-z]+)(?:\([^)]+\))?!?: ")
 

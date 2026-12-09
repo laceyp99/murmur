@@ -8,3 +8,21 @@ updates:
       interval: monthly
     commit-message:
       prefix: ci
+
+  # Keeps uv.lock current in one monthly pull request. Torch is skipped: each
+  # bump needs the release asset size and the cu126 wheel checked by hand.
+  # The "build" title type makes release-check skip these pull requests; the
+  # next release ships them.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      python-dependencies:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: torch
+    commit-message:
+      prefix: build
+      include: scope

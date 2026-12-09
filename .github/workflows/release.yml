@@ -62,17 +62,16 @@ jobs:
             echo "vpk=${vpk_version}"
           } >> "$GITHUB_OUTPUT"
 
-      # CPU-only torch keeps release packages under GitHub's 2 GiB asset limit.
+      - name: Set up uv
+        if: steps.version.outputs.release == 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      # The default cpu group in pyproject.toml installs CPU-only torch, which
+      # keeps release packages under GitHub's 2 GiB asset limit.
       - name: Build packaged app
         if: steps.version.outputs.release == 'true'
         shell: pwsh
-        run: |
-          python -m venv venv
-          venv\Scripts\python.exe -m pip install --upgrade pip
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          venv\Scripts\python.exe -m pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cpu
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\build_windows.ps1
+        run: .\build_windows.ps1
 
       - name: Set up .NET
         if: steps.version.outputs.release == 'true'

@@ -26,6 +26,7 @@ venv-gpu/
 ENV/
 env/
 .venv/
+.venv-gpu/
 
 # IDE
 .vscode/
