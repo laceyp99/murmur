@@ -41,8 +41,9 @@ packaging = [
 ]
 
 [dependency-groups]
-# Exactly one torch build is installed. `uv sync` uses cpu by default; see
-# docs/getting-started.md for the cu126 GPU setup. Keep both pins equal.
+# Pick one torch build: `uv sync` uses cpu by default; see
+# docs/getting-started.md for the cu126 GPU setup. Keep both pins equal to
+# constraint-dependencies in [tool.uv].
 cpu = ["torch==2.13.0"]
 cu126 = ["torch==2.13.0"]
 docs = [
@@ -60,6 +61,9 @@ required-version = ">=0.13.9"
 environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
 default-groups = ["cpu"]
 conflicts = [[{ group = "cpu" }, { group = "cu126" }]]
+# Holds torch at the group version even when no torch group is selected, so
+# uv.lock never carries a second, unreviewed torch release.
+constraint-dependencies = ["torch==2.13.0"]
 
 [tool.uv.sources]
 torch = [
