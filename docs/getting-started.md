@@ -143,7 +143,9 @@ Add a matching `## [x.y.z] - YYYY-MM-DD` section in `CHANGELOG.md` with a valid
 date and user-facing notes under headings such as `### Added` or `### Fixed`.
 Keep the empty `## [Unreleased]` section at the top. The PR release check requires
 both the version bump and matching notes, except for the `skip-release` label or
-Conventional Commit title types `test`, `ci`, `docs`, `style`, and `chore`.
+Conventional Commit title types `test`, `ci`, `docs`, `style`, `chore`, and
+`build`. A `build` change that should ship right away still bumps the version
+itself; otherwise it ships with the next release.
 
 On each merge to `main`, the release workflow reads `project.version`. If its
 `v<version>` tag does not exist, it builds the Windows app with CPU-only Torch,
