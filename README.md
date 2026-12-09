@@ -20,8 +20,7 @@ privacy, pipeline, and troubleshooting guides:
 To preview the full MkDocs site locally from the repository root:
 
 ```powershell
-venv\Scripts\python.exe -m pip install mkdocs-material pymdown-extensions
-venv\Scripts\python.exe -m mkdocs serve
+uv run --only-group docs mkdocs serve
 ```
 
 Then open [http://127.0.0.1:8000/](http://127.0.0.1:8000/).
@@ -52,12 +51,11 @@ To install, run `murmur-win-Setup.exe` from the
 copies update from **Settings > Check for updates**. See
 [Install the packaged app](docs/getting-started.md#install-the-packaged-app).
 
-To run from source with Python 3.12:
+To run from source, install [uv](https://docs.astral.sh/uv/) and run:
 
 ```powershell
-py -3.12 -m venv venv
-venv\Scripts\python.exe -m pip install -e ".[dev]"
-venv\Scripts\python.exe run.py
+uv sync --extra dev
+uv run run.py
 ```
 
 See [Getting Started](docs/getting-started.md) for CUDA installation, Ollama
@@ -77,12 +75,13 @@ See [Releases](docs/getting-started.md#releases) for version bumps and release n
 
 ## Development
 
-Run the project checks from the repository virtual environment:
+Run the project checks with uv:
 
 ```powershell
-venv\Scripts\python.exe -m ruff format --check .
-venv\Scripts\python.exe -m ruff check .
-venv\Scripts\python.exe -m pytest
+uv run ruff format --check .
+uv run ruff check .
+uv run ty check
+uv run pytest
 ```
 
 See the [development and documentation instructions](docs/getting-started.md#development-checks)

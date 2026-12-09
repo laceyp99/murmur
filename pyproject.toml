@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "murmur"
-version = "0.2.6"
+version = "0.2.7"
 description = "Local speech-to-text hotkey app"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -39,6 +39,45 @@ dev = [
 packaging = [
     "pyinstaller==6.22.2",
 ]
+
+[dependency-groups]
+# Exactly one torch build is installed. `uv sync` uses cpu by default; see
+# docs/getting-started.md for the cu126 GPU setup. Keep both pins equal.
+cpu = ["torch==2.13.0"]
+cu126 = ["torch==2.13.0"]
+docs = [
+    "mkdocs==1.6.1",
+    "mkdocs-material==9.7.7",
+    "pymdown-extensions==12.1",
+]
+
+[tool.uv]
+# Older uv cannot be trusted to read uv.lock the same way. setup-uv in CI
+# installs the newest uv that satisfies this.
+required-version = ">=0.13.9"
+# murmur runs on Windows and CI also tests Linux. Skipping macOS keeps
+# platform-only packages such as pyobjc out of uv.lock.
+environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+default-groups = ["cpu"]
+conflicts = [[{ group = "cpu" }, { group = "cu126" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", group = "cpu" },
+    { index = "pytorch-cu126", group = "cu126" },
+]
+
+# CPU-only torch keeps release packages under GitHub's 2 GiB asset limit.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+# cu126 runs on NVIDIA drivers 560 and newer.
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
 
 [project.scripts]
 murmur = "src.main:main"

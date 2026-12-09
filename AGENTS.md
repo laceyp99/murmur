@@ -28,10 +28,9 @@ Dictated text and audio are private user data. Do not add transcript contents
 to normal runtime logs. Training-data persistence must remain opt-in.
 
 ## Environment
-- Treat the repository-local `venv` as the default Python environment.
-- If it does not exist, create it with `python -m venv venv`.
-- On Windows, activate it with `venv\Scripts\Activate.ps1`, or call `venv\Scripts\python.exe` and `venv\Scripts\pythonw.exe` directly.
-- Do not use the global Python interpreter when a repo venv is available.
+- uv manages the repository-local `.venv` from `pyproject.toml` and `uv.lock`.
+- Create or update it with `uv sync --extra dev`, then run commands with `uv run`, such as `uv run pytest`.
+- Do not use the global Python interpreter or bare `pip`. Change dependencies in `pyproject.toml` and run `uv lock`.
 - Navigate through the `docs/` subdirectory to understand the pipeline and trace to relevant code.
 
 ## Glossary
@@ -54,17 +53,17 @@ to normal runtime logs. Training-data persistence must remain opt-in.
 - Keep relevant documentation and Mermaid pipeline diagrams synchronized with meaningful behavior changes.
 
 ## Setup And Validation
-Install dependencies inside the venv with:
+Install dependencies with:
 
-`venv\Scripts\python.exe -m pip install -e ".[dev]"`
+`uv sync --extra dev`
 
 While iterating, run the narrowest relevant tests first. Before handing off a change, run the development commands in
 [Development Checks](docs/getting-started.md#development-checks).
 
 Report anything that could not be run.
 
-The foreground entrypoint is `python run.py`. Background launch uses
-`pythonw run.py` or `run_background.vbs`.
+The foreground entrypoint is `uv run run.py`. Background launch uses
+`.venv\Scripts\pythonw.exe run.py` or `run_background.vbs`.
 
 ## Pull requests
 

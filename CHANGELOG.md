@@ -7,6 +7,14 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-09
+
+### Changed
+
+- Development setup now uses uv. Run `uv sync --extra dev` to create `.venv`
+  with the locked dependency versions that CI and releases use. The app itself
+  behaves the same as before.
+
 ## [0.2.6] - 2026-12-03
 
 ### Changed

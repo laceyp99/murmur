@@ -2,7 +2,6 @@
 
 import os
 import subprocess
-import sys
 import tempfile
 import venv
 from pathlib import Path
@@ -15,16 +14,7 @@ def main() -> None:
         work_dir = Path(directory)
         wheel_dir = work_dir / "wheels"
         subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "wheel",
-                "--no-deps",
-                "--wheel-dir",
-                str(wheel_dir),
-                str(repo_root),
-            ],
+            ["uv", "build", "--wheel", "--out-dir", str(wheel_dir), str(repo_root)],
             cwd=work_dir,
             check=True,
         )

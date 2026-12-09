@@ -11,7 +11,7 @@ the full recording remains available as a fallback.
 | Requirement | Purpose | Required? |
 | --- | --- | --- |
 | Windows 10 or 11 | Global hotkeys, tray integration, and Windows media/notification features | Yes |
-| Python 3.12 | Supported runtime for source installs | Source installs only |
+| [uv](https://docs.astral.sh/uv/) | Installs Python 3.12 and the locked dependencies for source installs | Source installs only |
 | Microphone | Audio capture through `sounddevice` | Yes |
 | NVIDIA GPU and CUDA-enabled PyTorch | Faster Whisper inference | Optional; CPU fallback is supported |
 | Ollama server and configured model | Final punctuation/correction pass | Optional; local cleanup remains available |
@@ -61,31 +61,26 @@ startup.
 Run these commands from a PowerShell window in the repository root:
 
 ```powershell
-py -3.12 -m venv venv
-venv\Scripts\python.exe -m pip install --upgrade pip
+uv sync --extra dev
 ```
 
-For an NVIDIA GPU, install the CUDA-enabled PyTorch wheel recommended by the
-[official PyTorch selector](https://pytorch.org/get-started/locally/) before
-installing murmur. The repository only requires `torch`; the exact CUDA wheel
-depends on the driver and Python environment.
+This creates `.venv` with Python 3.12 (from `.python-version`), murmur, its
+development tools, and CPU-only PyTorch, all at the versions in `uv.lock`. Run
+it again after pulling changes to `pyproject.toml` or `uv.lock`.
+
+For an NVIDIA GPU, swap the default `cpu` torch group for `cu126` (NVIDIA
+driver 560 or newer):
 
 ```powershell
-venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu121
+uv sync --extra dev --no-default-groups --group cu126
 ```
 
-Then install murmur and its development tools:
+`uv run` syncs the default groups first, which would put CPU torch back. In a
+GPU setup, run commands with `uv run --no-sync`, or set `UV_NO_SYNC=1` for the
+shell. Confirm a CUDA setup before launching if GPU use is expected:
 
 ```powershell
-venv\Scripts\python.exe -m pip install -e ".[dev]"
-```
-
-For CPU-only use, skip the CUDA command and let the editable install resolve
-the PyPI Torch dependency. Confirm a CUDA setup before launching if GPU use is
-expected:
-
-```powershell
-venv\Scripts\python.exe -c "import torch; print('torch', torch.__version__); print('cuda build', torch.version.cuda); print('cuda available', torch.cuda.is_available()); print('gpu', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'n/a')"
+uv run --no-sync python -c "import torch; print('torch', torch.__version__); print('cuda build', torch.version.cuda); print('cuda available', torch.cuda.is_available()); print('gpu', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'n/a')"
 ```
 
 ## Optional Ollama setup
@@ -109,20 +104,20 @@ The supported launch options all call the same `src.main:main` entry point:
 
 ```powershell
 # Visible console
-venv\Scripts\python.exe run.py
+uv run run.py
 
 # Background process without a console window
-venv\Scripts\pythonw.exe run.py
+.venv\Scripts\pythonw.exe run.py
 
 # Installed console script
-venv\Scripts\murmur.exe
+uv run murmur
 
 # Python module form
-venv\Scripts\python.exe -m src
+uv run python -m src
 ```
 
 `run_background.vbs` is the convenience launcher for the background mode. It
-prefers `venv\Scripts\pythonw.exe` for source development, then uses
+prefers `.venv\Scripts\pythonw.exe` for source development, then uses
 `dist\murmur\murmur.exe` when a packaged build exists, and finally falls back
 to `pythonw.exe` from `PATH`.
 
@@ -130,7 +125,8 @@ A non-editable installation (`python -m pip install .` or a built wheel) can
 launch with `murmur` or `python -m src` from outside the repository. The runtime
 logo is included at `src/resources/icon.png`. Python-mode **Start with Windows**
 uses the installed environment's `pythonw.exe -m src`; the frozen release uses
-its executable. Source development autostart requires the editable install above.
+its executable. Source development autostart relies on the editable install that
+`uv sync` creates.
 
 ## Releases
 
@@ -183,7 +179,8 @@ root with PowerShell:
 powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
 ```
 
-The script installs the pinned PyInstaller dependency into `venv`, generates
+The script runs `uv sync --locked` to install the `packaging` extra and CPU-only
+Torch into `.venv`, keeping any dev tools already there. It then generates
 Windows icon and version resources, builds murmur, and runs a packaged dependency
 self-check. The first build can take several minutes because Whisper, Torch, and
 their native libraries are analyzed.
@@ -207,7 +204,6 @@ an installed copy. To run Whisper on an NVIDIA GPU before GPU releases exist,
 build and install a CUDA package locally:
 
 ```powershell
-py -3.12 -m venv venv-gpu
 powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Gpu
 ```
 
@@ -215,9 +211,9 @@ powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -Gpu
 `pyproject.toml`. If `vpk` is missing, the script stops before building and
 prints the install command for that version.
 
-`-Gpu` builds from a separate `venv-gpu`, so the development `venv` stays
-CPU-only. It installs the pinned CUDA Torch wheel (cu126, NVIDIA driver 560 or
-newer), stops if Torch lacks CUDA support, and packs the build with `vpk` on
+`-Gpu` builds from a separate `.venv-gpu`, so the development `.venv` keeps its
+own Torch build. It syncs the `cu126` torch group (NVIDIA driver 560 or newer)
+into `.venv-gpu`, stops if Torch lacks CUDA support, and packs the build with `vpk` on
 the `win-gpu` channel. Install it with the Setup program in `releases-gpu\`.
 
 The channel keeps the updater from swapping the GPU build for a CPU release.
@@ -321,7 +317,7 @@ If you enable notifications, run this once to show the murmur icon on Windows
 toasts:
 
 ```powershell
-venv\Scripts\python.exe tools\register_toast_icon.py
+uv run python tools\register_toast_icon.py
 ```
 
 Run it again after changing `app/toast-icon.png`. Add `--remove` to remove the
@@ -329,24 +325,28 @@ registered icon.
 
 ## Development checks
 
-The project uses Ruff, ty, and pytest. With the repository virtual environment:
+The project uses Ruff, ty, and pytest:
 
 ```powershell
-venv\Scripts\python.exe -m pip install -e ".[dev]"
-venv\Scripts\ruff.exe format --check .
-venv\Scripts\ruff.exe check .
-venv\Scripts\ty.exe check --python venv
-venv\Scripts\pytest.exe
+uv sync --locked --extra dev
+uv run ruff format --check .
+uv run ruff check .
+uv run ty check
+uv run pytest
 ```
+
+`--locked` fails, as it does in CI, when `uv.lock` is out of date with
+`pyproject.toml`. After changing dependencies, run `uv lock` and commit the
+updated `uv.lock`.
 
 After changing Python packaging or launch paths, also run the wheel check. CI
 runs it on Windows for every pull request:
 
 ```powershell
-venv\Scripts\python.exe tools\check_wheel_install.py
+uv run python tools\check_wheel_install.py
 ```
 
-This builds a wheel, checks its runtime files, and installs it into a temporary
+This builds a wheel with `uv build`, checks its runtime files, and installs it into a temporary
 virtual environment outside the checkout. It runs `tools/check_installed_wheel.py`
 with that environment's isolated interpreter to verify module and console launch
 dispatch, the autostart command, logo loading, and ICO generation. Only Pillow
@@ -355,17 +355,16 @@ check, so it does not start recording, register hotkeys, or write the registry.
 Building and installing may require package-index access. The separate Windows
 release build checks the frozen runtime dependencies.
 
-To preview or build this documentation site, install the MkDocs dependencies
-listed in [`mkdocs.yml`](https://github.com/laceyp99/murmur/blob/main/mkdocs.yml):
+To preview this documentation site, run MkDocs from the `docs` dependency group
+in `pyproject.toml`:
 
 ```powershell
-venv\Scripts\python.exe -m pip install mkdocs-material pymdown-extensions
-venv\Scripts\python.exe -m mkdocs serve
+uv run --only-group docs mkdocs serve
 ```
 
-Use `venv\Scripts\python.exe -m mkdocs build --strict` to run the same build as
-CI. CI pins the MkDocs package versions in
-[`ci.yml`](https://github.com/laceyp99/murmur/blob/main/.github/workflows/ci.yml).
+Use `uv run --only-group docs mkdocs build --strict` to run the same build as
+CI. `uv.lock` pins MkDocs and everything it depends on, so local and CI builds
+match.
 
 See the [pipeline documentation](pipeline.md) for implementation details and
 the [settings and privacy guide](settings-and-privacy.md) for persistent data
