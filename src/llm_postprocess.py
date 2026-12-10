@@ -28,7 +28,11 @@ OLLAMA_WARMUP_TIMEOUT_SECONDS = 120.0
 OLLAMA_UNREACHABLE_RETRY_SECONDS = 30.0
 
 
-DEFAULT_SYSTEM_PROMPT = """Clean up the transcription below into a message or note ready to paste. Return only the cleaned text.
+# Last line of the system prompt. user_vocab.json lines are rendered under it,
+# and it is dropped when there are none.
+VOCABULARY_HEADER = "Confirmed vocabulary (use only in the matching context, not as unconditional replacements):"
+
+DEFAULT_SYSTEM_PROMPT = f"""Clean up the transcription below into a message or note ready to paste. Return only the cleaned text.
 
 Apply these rules:
 - Remove empty filler (um, uh, alright), abandoned starts, and accidental repetition. Repair clear speech-to-text errors, grammar, capitalization, and run-on sentences. Do the cleanup rather than simply copying rough dictation. Already-clean text may stay unchanged.
@@ -37,11 +41,7 @@ Apply these rules:
 - Use periods, commas, and question marks to make complete sentences. Avoid stylistic em dashes and semicolons. Never use em dashes or en dashes anywhere. Use an exclamation mark sparingly for clear warmth or enthusiasm, not routine acknowledgments.
 - Preserve numbers, dates, time options, names, URLs, and identifiers. Format clear dates/times naturally; write time ranges with a plain hyphen and AM/PM, such as 12-4 PM; keep alternatives distinct from ranges. Do not invent years or units. Resolve ambiguous words only when context or the confirmed vocabulary below supports it; otherwise retain them.
 
-Confirmed vocabulary (use only in the matching context, not as unconditional replacements):
-- Self-introduction: Pat Lacey (Lacy, Lisey, Lucey, Lisi, Laceef).
-- Organization: CanCode Communities (K-Coop Communities, Kenco, Kencode, Ken Code); CanCode shorthand is fine.
-- People: Marina is a CanCode coworker, distinct from trainee Marin (Maren). Haley (Hailey, Healey); trainees Diba (Diva, D-Bur), Cleymil (Claymel, Claymill, Claymille), Tomiko (Tamiko, Tomeko, To Miko), Selena (Selina, Salina), Mohamed (Mohammed, Muhammad), Onician (Onishi-en, Onishi-An, Onision). Preserve other names unless the correction is clear.
-- Technical context: n8n (NAN, N8n, any M in workflow context), Stream Deck Plus (streamed up plus), Pydantic (pedantic schemas), Jupyter notebook (Jupiter notebook), MkDocs (MK docs), Claude (cloud when clearly naming the AI model), public APIs, ports, README.md. Expand config to configuration in configuration context. Do not guess a configuration, file, or technical term that is not supported by the source."""
+{VOCABULARY_HEADER}"""
 
 FEW_SHOT_MESSAGES = [
     {
@@ -90,7 +90,7 @@ FEW_SHOT_MESSAGES = [
 # and traced back to the code that produced them. Bump it whenever cleanup
 # behavior changes: prompt, few-shot examples, output normalization, or the
 # acceptance gate. A test pins a hash of the prompt and examples to this label.
-CLEANUP_VERSION = "v1"
+CLEANUP_VERSION = "v2"
 
 CONTEXT_SIZE = 4096
 CONTEXT_HEADROOM = 0.10
@@ -421,11 +421,11 @@ class LLMPostProcessor:
     def __init__(
         self,
         client: OllamaClient,
-        user_vocab: Mapping[str, str] | None = None,
+        user_vocab: Iterable[str] = (),
         speaker_names: Iterable[str] = (),
     ):
         self.client = client
-        self.user_vocab = dict(user_vocab or {})
+        self.user_vocab = tuple(user_vocab)
         self.speaker_names = tuple(speaker_names)
         # time.monotonic() deadline set by the last connection failure.
         self._unreachable_until = 0.0
@@ -565,12 +565,14 @@ class LLMPostProcessor:
 
     def build_messages(self, text: str) -> list[dict[str, str]]:
         """Build few-shot chat history for the final transcript cleanup pass."""
-        system_prompt = DEFAULT_SYSTEM_PROMPT
         if self.user_vocab:
-            vocab_lines = ["Additional user vocabulary:"]
-            for source, target in self.user_vocab.items():
-                vocab_lines.append(f"- {source} -> {target}")
-            system_prompt = f"{system_prompt}\n\n" + "\n".join(vocab_lines)
+            system_prompt = "\n".join(
+                [DEFAULT_SYSTEM_PROMPT, *(f"- {line}" for line in self.user_vocab)]
+            )
+        else:
+            system_prompt = DEFAULT_SYSTEM_PROMPT.removesuffix(
+                VOCABULARY_HEADER
+            ).rstrip()
 
         return [
             {"role": "system", "content": system_prompt},

@@ -191,12 +191,35 @@ preserve an invented bare greeting.
 
 ## Vocabulary Overrides
 
-`user_vocab.json` is loaded lazily when the LLM post-processor is built. Entries
-are included in the prompt as preferred vocabulary and corrections. This keeps
-personal names and project-specific terms out of the codebase while still
-allowing the local cleanup model to prefer them. Source launches read the file
-from the repository root; packaged launches read it from
-`%APPDATA%\murmur\user_vocab.json`.
+`user_vocab.json` is loaded lazily when the LLM post-processor is built. It
+fills the prompt's last section, `Confirmed vocabulary (use only in the matching
+context, not as unconditional replacements):`. This keeps personal names and
+project-specific terms out of the codebase while still allowing the local
+cleanup model to prefer them. Source launches read the file from the repository
+root; packaged launches read it from `%APPDATA%\murmur\user_vocab.json`.
+
+The file is a JSON list of entries, each with a `category` and the `text` the
+model should know, usually the correct term followed by its common mishearings:
+
+```json
+[
+  {"category": "Self-introduction", "text": "Pat Lacey (Lacy, Lisey)."},
+  {"category": "Technical context", "text": "MkDocs (MK docs), n8n (NAN)."}
+]
+```
+
+Each entry becomes one line directly under the header, in file order:
+
+```text
+Confirmed vocabulary (use only in the matching context, not as unconditional replacements):
+- Self-introduction: Pat Lacey (Lacy, Lisey).
+- Technical context: MkDocs (MK docs), n8n (NAN).
+```
+
+The older flat object, such as `{"murmer": "Murmur"}`, still works and renders
+as `- murmer -> Murmur`. Entries without a string `category` and `text` (or a
+string replacement, in the flat form) are skipped with a warning. Without a
+file, or without valid entries, the header is left out of the prompt.
 
 ## Implementation Map
 

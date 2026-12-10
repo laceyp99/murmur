@@ -236,7 +236,8 @@ pairs. Other rows keep `cleanup_input` as unlabeled evaluation input. Group or
 filter rows by `cleanup_version`; `git log -S 'CLEANUP_VERSION = "v1"'` finds
 the code behind a label. A test pins a hash of the built-in prompt and examples
 to the current label, so editing the prompt fails until `CLEANUP_VERSION` in
-`src/llm_postprocess.py` is bumped. Older records use an earlier, wider layout
+`src/llm_postprocess.py` is bumped. The label does not cover lines from
+`user_vocab.json`, so edits to that file do not change it. Older records use an earlier, wider layout
 with timing fields and no cleanup fields.
 
 The **Delete Logged Data** action displays a file count and approximate size,
@@ -340,10 +341,16 @@ thread. An empty history export writes no file.
 
 ## Vocabulary and network boundary
 
-An optional `user_vocab.json` supplies preferred spellings to the Ollama prompt.
-Source launches use the gitignored file in the repository root. Packaged
+An optional `user_vocab.json` supplies preferred names and spellings to the
+Ollama prompt, as a list of `{"category": ..., "text": ...}` entries rendered
+under the prompt's confirmed vocabulary header. The older flat
+`{"heard": "correct"}` object is still read. See
+[Vocabulary Overrides](transcription-and-cleanup.md#vocabulary-overrides) for
+the format. Personal vocabulary lives only in this file, not in the built-in
+prompt. Source launches use the gitignored file in the repository root. Packaged
 launches use `%APPDATA%\murmur\user_vocab.json` so the file remains writable and
-survives replacement of the application folder. It is loaded lazily only when
+survives replacement of the application folder. Murmur only reads the file;
+edit it by hand. It is loaded lazily only when
 the Ollama post-processor is built; it does not change Whisper's recognition and
 is ignored when Ollama cleanup is disabled.
 
