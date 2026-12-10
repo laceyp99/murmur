@@ -7,6 +7,17 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-09
+
+### Changed
+
+- Your `user_vocab.json` now fills the cleanup prompt's "Confirmed vocabulary"
+  section, and the prompt no longer has personal names built in. The file can be
+  a list of `{"category": ..., "text": ...}` entries, which become one
+  `- category: text` line each. Older `{"heard": "correct"}` files still work.
+  Malformed entries are skipped with a warning. Without a file, the prompt has
+  no vocabulary section.
+
 ## [0.2.7] - 2026-12-09
 
 ### Changed
