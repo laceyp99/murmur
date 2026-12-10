@@ -216,10 +216,9 @@ Confirmed vocabulary (use only in the matching context, not as unconditional rep
 - Technical context: MkDocs (MK docs), n8n (NAN).
 ```
 
-Entries without a string `category` and `text` are skipped with a warning. A
-file that is not a JSON list, such as the older flat `{"heard": "correct"}`
-object, is ignored with a warning. Without a file, or without valid entries,
-the header is left out of the prompt.
+Entries without a string `category` and `text` are skipped with a warning, and
+a file that is not a JSON list is ignored with a warning. Without a file, or
+without valid entries, the header is left out of the prompt.
 
 ## Implementation Map
 
