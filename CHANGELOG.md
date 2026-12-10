@@ -17,6 +17,9 @@ Release versions are declared in `pyproject.toml`.
   `- category: text` line each. Older `{"heard": "correct"}` files still work.
   Malformed entries are skipped with a warning. Without a file, the prompt has
   no vocabulary section.
+- The built-in prompt also dropped the general rules that sat in the old
+  vocabulary lines, such as "Preserve other names unless the correction is
+  clear." Keep rules like these in `user_vocab.json` entries.
 
 ## [0.2.7] - 2026-12-09
 
