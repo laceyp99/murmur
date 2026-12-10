@@ -759,7 +759,7 @@ def test_get_llm_post_processor_loads_user_vocab(monkeypatch):
     monkeypatch.setattr("src.transcription.LLMPostProcessor", StubLLMPostProcessor)
     monkeypatch.setattr(
         "src.transcription.load_user_vocab",
-        lambda: ["brew ridge -> Blue Ridge Data"],
+        lambda: ["Organization: Blue Ridge Data (brew ridge)."],
     )
 
     transcriber = Transcriber(config=config, model=FakeModel([]), device="cpu")
@@ -774,5 +774,5 @@ def test_get_llm_post_processor_loads_user_vocab(monkeypatch):
         "model_name": DEFAULT_OLLAMA_MODEL_NAME,
         "timeout": float(DEFAULT_OLLAMA_TIMEOUT_SECONDS),
     }
-    assert captured["user_vocab"] == ["brew ridge -> Blue Ridge Data"]
+    assert captured["user_vocab"] == ["Organization: Blue Ridge Data (brew ridge)."]
     assert captured["speaker_names"] == ("Pat",)

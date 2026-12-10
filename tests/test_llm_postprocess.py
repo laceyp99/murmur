@@ -534,14 +534,14 @@ def test_cleanup_prompt_changes_require_cleanup_version_bump():
 def test_llm_post_processor_renders_vocab_under_header_in_system_message():
     processor = LLMPostProcessor(
         client=object(),
-        user_vocab=["People: Nora (Norah).", "murmer -> murmur"],
+        user_vocab=["People: Nora (Norah).", "Tools: Murmur (murmer)."],
     )
 
     messages = processor.build_messages("  raw transcript  ")
 
     assert DEFAULT_SYSTEM_PROMPT.endswith(f"\n\n{VOCABULARY_HEADER}")
     assert messages[0]["content"] == (
-        f"{DEFAULT_SYSTEM_PROMPT}\n- People: Nora (Norah).\n- murmer -> murmur"
+        f"{DEFAULT_SYSTEM_PROMPT}\n- People: Nora (Norah).\n- Tools: Murmur (murmer)."
     )
     assert messages[1:-1] == FEW_SHOT_MESSAGES
     assert messages[-1] == {"role": "user", "content": "raw transcript"}

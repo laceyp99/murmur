@@ -21,10 +21,9 @@ def _get_default_user_vocab_path() -> Path:
 def load_user_vocab(path: Path | None = None) -> list[str]:
     """Return vocabulary lines for the cleanup prompt, or an empty list.
 
-    The file is either a list of ``{"category": str, "text": str}`` entries,
-    rendered as ``"category: text"``, or a legacy flat ``{heard: correct}``
-    object, rendered as ``"heard -> correct"``. Malformed entries are skipped
-    with a warning that names only their position, never their contents.
+    The file is a list of ``{"category": str, "text": str}`` entries, each
+    rendered as ``"category: text"``. Malformed entries are skipped with a
+    warning that names only their position, never their contents.
     """
     vocab_path = Path(path) if path is not None else _get_default_user_vocab_path()
     if not vocab_path.exists():
@@ -36,31 +35,19 @@ def load_user_vocab(path: Path | None = None) -> list[str]:
         print(f"Warning: Failed to load user vocabulary from '{vocab_path}': {exc}")
         return []
 
-    lines: list[str] = []
-    if isinstance(raw_data, list):
-        for index, entry in enumerate(raw_data):
-            category = entry.get("category") if isinstance(entry, dict) else None
-            text = entry.get("text") if isinstance(entry, dict) else None
-            if not isinstance(category, str) or not isinstance(text, str):
-                print(
-                    f"Warning: Skipping user vocabulary entry {index} in "
-                    f"'{vocab_path}': expected string 'category' and 'text'."
-                )
-                continue
-            lines.append(f"{category}: {text}")
-    elif isinstance(raw_data, dict):
-        for index, (source, target) in enumerate(raw_data.items()):
-            if not isinstance(target, str):
-                print(
-                    f"Warning: Skipping user vocabulary entry {index} in "
-                    f"'{vocab_path}': expected a string replacement."
-                )
-                continue
-            lines.append(f"{source} -> {target}")
-    else:
-        print(
-            f"Warning: User vocabulary file '{vocab_path}' must contain a JSON "
-            "list or object."
-        )
+    if not isinstance(raw_data, list):
+        print(f"Warning: User vocabulary file '{vocab_path}' must contain a JSON list.")
+        return []
 
+    lines: list[str] = []
+    for index, entry in enumerate(raw_data):
+        category = entry.get("category") if isinstance(entry, dict) else None
+        text = entry.get("text") if isinstance(entry, dict) else None
+        if not isinstance(category, str) or not isinstance(text, str):
+            print(
+                f"Warning: Skipping user vocabulary entry {index} in "
+                f"'{vocab_path}': expected string 'category' and 'text'."
+            )
+            continue
+        lines.append(f"{category}: {text}")
     return lines

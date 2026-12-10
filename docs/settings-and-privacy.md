@@ -343,8 +343,7 @@ thread. An empty history export writes no file.
 
 An optional `user_vocab.json` supplies preferred names and spellings to the
 Ollama prompt, as a list of `{"category": ..., "text": ...}` entries rendered
-under the prompt's confirmed vocabulary header. The older flat
-`{"heard": "correct"}` object is still read. See
+under the prompt's confirmed vocabulary header. See
 [Vocabulary Overrides](transcription-and-cleanup.md#vocabulary-overrides) for
 the format. Personal vocabulary lives only in this file, not in the built-in
 prompt. Source launches use the gitignored file in the repository root. Packaged
