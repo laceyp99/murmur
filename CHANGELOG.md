@@ -7,6 +7,21 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-09
+
+### Changed
+
+- Your `user_vocab.json` now fills the cleanup prompt's "Confirmed vocabulary"
+  section, and the prompt no longer has personal names built in. The file is a
+  list of `{"category": ..., "text": ...}` entries, which become one
+  `- category: text` line each. Malformed entries are skipped with a warning.
+  Without a file, the prompt has no vocabulary section.
+- Older `{"heard": "correct"}` vocabulary files are no longer read. Murmur
+  ignores them with a warning; rewrite them as category entries.
+- The built-in prompt also dropped the general rules that sat in the old
+  vocabulary lines, such as "Preserve other names unless the correction is
+  clear." Keep rules like these in `user_vocab.json` entries.
+
 ## [0.2.7] - 2026-12-09
 
 ### Changed

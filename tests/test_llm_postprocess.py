@@ -16,6 +16,7 @@ from src.llm_postprocess import (
     OLLAMA_CONNECT_TIMEOUT_SECONDS,
     OLLAMA_UNREACHABLE_RETRY_SECONDS,
     OLLAMA_WARMUP_TIMEOUT_SECONDS,
+    VOCABULARY_HEADER,
     CleanupResult,
     LLMPostProcessor,
     OllamaClient,
@@ -164,12 +165,14 @@ def test_cleanup_observer_failure_preserves_accepted_output():
 
 
 def test_baseline_messages_match_evaluated_prompt_artifact_exactly():
+    # Pins the prompt without user vocabulary; personal lines come from
+    # user_vocab.json and are rendered under VOCABULARY_HEADER at runtime.
     processor = LLMPostProcessor(client=object())
     messages = processor.build_messages("{{input}}")
     serialized = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
 
     assert hashlib.sha256(serialized.encode()).hexdigest() == (
-        "9782afe202a917cb0d19959dda24dffd223584a64704a8f2b8f462da9767779a"
+        "a5a0cd393ba5c0837d9cfb4cbcc727606e07fd7e08e2761e12fc4afdb61b8d8d"
     )
 
 
@@ -511,7 +514,7 @@ def test_llm_post_processor_builds_exact_evaluated_messages_and_returns_cleaned_
     )
     messages = fake_client.calls[0]["messages"]
     assert hashlib.sha256(messages[0]["content"].encode()).hexdigest() == (
-        "b92a7358b8e6899334e568d4b7da80317f3feb491df5a983c67043744c8e8592"
+        "28fde1a6051a6b9ae82d6970bf6502d2e7833084147bc6ddd055111487d089c6"
     )
     assert messages[1:-1] == FEW_SHOT_MESSAGES
     assert messages[-1] == {
@@ -525,22 +528,31 @@ def test_cleanup_prompt_changes_require_cleanup_version_bump():
     prompt_hash = hashlib.sha256(
         json.dumps([DEFAULT_SYSTEM_PROMPT, FEW_SHOT_MESSAGES]).encode("utf-8")
     ).hexdigest()[:12]
-    assert (CLEANUP_VERSION, prompt_hash) == ("v1", "df160e8e7844")
+    assert (CLEANUP_VERSION, prompt_hash) == ("v2", "009339ad93f5")
 
 
-def test_llm_post_processor_appends_vocab_only_to_system_message():
+def test_llm_post_processor_renders_vocab_under_header_in_system_message():
     processor = LLMPostProcessor(
-        client=object(), user_vocab={"q win": "Qwen", "murmer": "murmur"}
+        client=object(),
+        user_vocab=["People: Nora (Norah).", "Tools: Murmur (murmer)."],
     )
 
     messages = processor.build_messages("  raw transcript  ")
 
+    assert DEFAULT_SYSTEM_PROMPT.endswith(f"\n\n{VOCABULARY_HEADER}")
     assert messages[0]["content"] == (
-        f"{DEFAULT_SYSTEM_PROMPT}\n\nAdditional user vocabulary:\n"
-        "- q win -> Qwen\n- murmer -> murmur"
+        f"{DEFAULT_SYSTEM_PROMPT}\n- People: Nora (Norah).\n- Tools: Murmur (murmer)."
     )
     assert messages[1:-1] == FEW_SHOT_MESSAGES
     assert messages[-1] == {"role": "user", "content": "raw transcript"}
+
+
+def test_llm_post_processor_drops_vocab_header_without_vocab():
+    messages = LLMPostProcessor(client=object()).build_messages("raw transcript")
+
+    assert VOCABULARY_HEADER not in messages[0]["content"]
+    assert DEFAULT_SYSTEM_PROMPT.startswith(messages[0]["content"])
+    assert not messages[0]["content"].endswith("\n")
 
 
 def test_llm_post_processor_context_budget_boundary():
