@@ -18,13 +18,13 @@ from .config import DEFAULT_CONFIG, ConfigError, get_config
 from .hotkey import HotkeyManager, HotkeyState, RecordingRequest, is_hotkey_valid
 from .logger import get_logger
 from .media_control import get_media_controller
-from .notifications import get_notification_manager
 from .observations import observe_transcription
 from .recording_overlay import (
     CANCELLED,
     CANCELLED_DONE,
     ERROR,
     HIDDEN,
+    NOTICE,
     PROCESSING,
     RECORDING,
     SUCCESS,
@@ -55,6 +55,30 @@ OVERLAY_NO_SPEECH = "No speech detected"
 OVERLAY_TRANSCRIPTION_FAILED = "Transcription failed"
 OVERLAY_CLIPBOARD_FAILED = "Couldn't copy to clipboard"
 OVERLAY_AUDIO_INCOMPLETE = "Copied; some audio lost"
+OVERLAY_COPIED_MIC_LOST = "Copied; mic disconnected"
+OVERLAY_COPIED_NO_CLEANUP = "Copied without cleanup"
+
+
+def _limit_copied_message(duration_seconds: float) -> str:
+    """Name the recording limit that cut the dictation short."""
+    if duration_seconds % 60 == 0:
+        return f"Copied; stopped at {duration_seconds / 60:g} min limit"
+    return f"Copied; stopped at {duration_seconds:g}s limit"
+
+
+def _copied_message(
+    session: Session, audio_data: AudioData, transcript: FinalTranscript
+) -> str:
+    """Name the most important caveat on copied text, or '' for a clean copy."""
+    if session.capture_error:
+        return OVERLAY_COPIED_MIC_LOST
+    if session.limit_stop_seconds is not None:
+        return _limit_copied_message(session.limit_stop_seconds)
+    if audio_data.input_overflowed:
+        return OVERLAY_AUDIO_INCOMPLETE
+    if transcript.cleanup_status in {"failed", "unavailable"}:
+        return OVERLAY_COPIED_NO_CLEANUP
+    return ""
 
 
 class MurmurApp:
@@ -91,7 +115,6 @@ class MurmurApp:
         self.live_transcription_worker: LiveTranscriptionWorker | None = None
         self.live_transcript_accumulator: TranscriptAccumulator | None = None
         self.hotkey_manager = HotkeyManager()
-        self.notifications = get_notification_manager()
         self.logger = get_logger()
         try:
             self._usage_stats = get_usage_stats()
@@ -120,9 +143,16 @@ class MurmurApp:
         self._lifecycle_lock = threading.RLock()
         self._shutdown_event = threading.Event()
 
-        from .settings_gui import set_overlay_cancel_callback
+        from .settings_gui import (
+            set_overlay_cancel_callback,
+            set_settings_failure_callback,
+        )
 
         set_overlay_cancel_callback(self._on_recording_cancel)
+        # The overlay shares the failed UI thread, so the tray reports this.
+        set_settings_failure_callback(
+            lambda: self.tray.set_status("Settings unavailable")
+        )
 
         if preload_model:
             print("Preloading Whisper model...")
@@ -230,7 +260,6 @@ class MurmurApp:
 
         if recovery_message:
             print(f"Warning: {recovery_message}")
-            self.notifications.notify("murmur", recovery_message)
 
         if not success:
             self._running = False
@@ -259,9 +288,14 @@ class MurmurApp:
             )
         print(f"{'=' * 50}\n")
 
-        self.notifications.notify("murmur", "Ready! Press hotkey to start recording.")
-        # Start the shared UI thread now so the first recording shows promptly.
-        self._show_overlay(HIDDEN)
+        if success and should_retry_registration:
+            # The saved hotkey changed under the user; say so in Settings too.
+            if recovery_message:
+                self.config.add_startup_notice(recovery_message)
+            self._show_overlay(NOTICE, f"Hotkey reset to {self.config.hotkey}")
+        else:
+            # Start the shared UI thread now so the first recording shows promptly.
+            self._show_overlay(HIDDEN)
         if self._start_ollama_warmup():
             print("Warming Ollama model in the background...")
 
@@ -449,7 +483,6 @@ class MurmurApp:
             self._stop_live_segmentation()
             if not self._startup_abandoned(request):
                 print(f"Error starting recording: {e}")
-                self.notifications.notify_error(f"Recording failed: {e}")
                 self.tray.set_status("Error")
                 self._show_overlay(ERROR, OVERLAY_START_FAILED)
             with self._recording_stop_lock:
@@ -465,7 +498,6 @@ class MurmurApp:
             if self._startup_abandoned(request) or session.stage is not Stage.ACTIVE:
                 return
             print("Recording started...")
-            self.notifications.notify_recording_started()
             self.tray.set_status("Recording...")
             self._show_overlay(RECORDING)
 
@@ -515,12 +547,8 @@ class MurmurApp:
                 session.paused_media_source = self.media_controller.pause()
                 if session.paused_media_source is None:
                     print("Warning: Failed to pause media playback")
-                    self.notifications.notify(
-                        "murmur", "Could not pause media playback"
-                    )
         except Exception:
             print("Warning: Failed to pause media playback")
-            self.notifications.notify("murmur", "Could not pause media playback")
 
     def _abort_startup(self, session: Session) -> None:
         """Undo a cancelled startup; the cancel owner releases the hotkey."""
@@ -548,7 +576,6 @@ class MurmurApp:
         try:
             if not self.media_controller.play(source_id):
                 print("Warning: Failed to resume media playback")
-                self.notifications.notify("murmur", "Could not resume media playback")
         except Exception:
             print("Warning: Failed to resume media playback")
 
@@ -795,7 +822,7 @@ class MurmurApp:
             "Maximum recording duration reached "
             f"({duration_seconds:g}s). Finalizing recording."
         )
-        self.notifications.notify_recording_limit_reached(duration_seconds)
+        session.limit_stop_seconds = duration_seconds
         self.hotkey_manager.set_processing()
         self._finish_recording_stop()
 
@@ -805,9 +832,7 @@ class MurmurApp:
             return
         session.capture_error = True
         self._stats("issue", "capture", "capture_failed")
-        self.notifications.notify_error(
-            f"{message}. Recording ended early; finalizing captured audio."
-        )
+        print(f"Warning: {message}. Recording ended early; finalizing captured audio.")
         self.tray.set_status("Microphone error")
         self.hotkey_manager.set_processing()
         self._finish_recording_stop()
@@ -899,7 +924,6 @@ class MurmurApp:
             )
             self._stats("finish", "failed")
             print("Transcription failed.")
-            self.notifications.notify_error("Transcription failed.")
             self._show_overlay(ERROR, OVERLAY_TRANSCRIPTION_FAILED)
 
     def _transcribe_audio(self, audio_data: AudioData) -> FinalTranscript:
@@ -993,7 +1017,7 @@ class MurmurApp:
         finalization_started_at: float,
         live_segment_metrics: LiveSegmentMetrics,
     ) -> None:
-        """Finish clipboard, notification, and logging for a completed transcript."""
+        """Finish clipboard, overlay, and logging for a completed transcript."""
         text = transcript.text
         with self._recording_stop_lock:
             check_cancelled(self._cancel_event)
@@ -1004,7 +1028,6 @@ class MurmurApp:
             self._stats("finish", "no_speech")
             print("Warning: No speech detected.")
             if not self._shutdown_event.is_set():
-                self.notifications.notify("murmur", "No speech detected.")
                 self._show_overlay(ERROR, OVERLAY_NO_SPEECH)
             return
 
@@ -1039,26 +1062,16 @@ class MurmurApp:
         if copied:
             print(f"Finalized in {runtime:.1f}s; copied to clipboard.")
             self._print_live_segment_metrics(live_segment_metrics)
-            if audio_data.input_overflowed:
-                self.notifications.notify(
-                    "murmur", "Some audio was lost. Check the copied text."
-                )
-                self._show_overlay(ERROR, OVERLAY_AUDIO_INCOMPLETE)
-            else:
-                self.notifications.notify_transcription_copied(
-                    cleanup_failed=transcript.cleanup_status
-                    in {"failed", "unavailable"}
-                )
-                self._show_overlay(SUCCESS)
+            self._show_overlay(
+                SUCCESS, _copied_message(session, audio_data, transcript)
+            )
             return
 
         print(f"Finalized in {runtime:.1f}s; failed to copy to clipboard.")
         self._show_overlay(ERROR, OVERLAY_CLIPBOARD_FAILED)
         self._print_live_segment_metrics(live_segment_metrics)
         if log_entry is not None:
-            self.notifications.notify_clipboard_failure_retry_with_training_data()
-        else:
-            self.notifications.notify_clipboard_failure_retry()
+            print("The transcript was saved to training data.")
 
     def _show_overlay(self, state: str, message: str = "") -> None:
         """Mirror session state in the optional overlay without affecting dictation."""

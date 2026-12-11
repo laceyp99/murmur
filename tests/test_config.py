@@ -26,33 +26,7 @@ def test_config_defaults(tmp_path, monkeypatch):
     assert cfg.ollama_timeout_seconds == DEFAULT_OLLAMA_TIMEOUT_SECONDS
     assert cfg.ollama_preload_model is True
     assert cfg.show_recording_overlay is True
-    assert cfg.enable_notifications is False
     assert cfg.keep_microphone_ready is False
-
-
-def test_overlay_and_toast_settings_are_independent(tmp_path, monkeypatch):
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    cfg = Config()
-    cfg.update({"show_recording_overlay": False, "enable_notifications": True})
-
-    reloaded = Config()
-
-    assert reloaded.show_recording_overlay is False
-    assert reloaded.enable_notifications is True
-
-
-def test_saved_notification_choice_is_kept_without_migration(tmp_path, monkeypatch):
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    config_dir = tmp_path / config_module.APP_DIR_NAME
-    config_dir.mkdir()
-    (config_dir / "config.json").write_text(
-        json.dumps({"enable_notifications": True}), encoding="utf-8"
-    )
-
-    cfg = Config()
-
-    assert cfg.enable_notifications is True
-    assert cfg.show_recording_overlay is True
 
 
 def test_config_persistence(tmp_path, monkeypatch):
@@ -452,3 +426,18 @@ def test_statistics_missing_flag_defaults_on_and_uses_account_path(
         config_module.get_statistics_db_path().parent
         == config_module.get_training_data_dir().parent
     )
+
+
+def test_added_startup_notice_keeps_config_repair_notice(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    config_dir = tmp_path / "murmur"
+    config_dir.mkdir()
+    (config_dir / "config.json").write_text("{not json", encoding="utf-8")
+    cfg = Config()
+
+    cfg.add_startup_notice("Hotkey reset.")
+
+    notice = cfg.get_startup_notice()
+    assert notice is not None
+    assert "Your original file was backed up" in notice
+    assert notice.endswith("\nHotkey reset.")

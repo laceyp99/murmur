@@ -120,7 +120,6 @@ def autostart_window(monkeypatch):
         "model": "model",
         "device": "device",
         "lang": "language",
-        "notify": "enable_notifications",
         "overlay": "show_recording_overlay",
         "logging": "enable_logging",
         "pause_media": "pause_media_while_recording",
@@ -290,7 +289,6 @@ def test_startup_notice_banner_shows_body_and_dismisses_without_saving(monkeypat
         ),
     )
     config = FakeConfig()
-    config.enable_notifications = False
     config.startup_notice = "model: 'invalid' repaired to 'base'"
     window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
     window.root = object()
@@ -420,7 +418,7 @@ def test_settings_ui_startup_failure_resets_thread_and_reports_error(
 ):
     requests = queue.Queue()
     requests.put("show")
-    notifications = []
+    failures = []
     current_thread = settings_module.threading.current_thread()
 
     monkeypatch.setattr(settings_module, "_settings_requests", requests)
@@ -436,15 +434,15 @@ def test_settings_ui_startup_failure_resets_thread_and_reports_error(
     )
     monkeypatch.setattr(
         settings_module,
-        "get_notification_manager",
-        lambda: SimpleNamespace(notify_error=notifications.append),
+        "_settings_failure_callback",
+        lambda: failures.append(True),
     )
 
     settings_module._run_settings_ui()
 
     assert settings_module._settings_thread is None
     assert requests.empty()
-    assert notifications == ["Failed to open settings: Tk unavailable"]
+    assert failures == [True]
     assert "Failed to open settings: Tk unavailable" in capsys.readouterr().err
 
 
@@ -518,7 +516,7 @@ def test_overlay_only_startup_failure_is_quiet_and_disables_overlay(
 ):
     requests = queue.Queue()
     requests.put(("overlay", "recording", 1, ""))
-    notifications = []
+    failures = []
 
     monkeypatch.setattr(settings_module, "_settings_requests", requests)
     monkeypatch.setattr(
@@ -536,13 +534,13 @@ def test_overlay_only_startup_failure_is_quiet_and_disables_overlay(
     )
     monkeypatch.setattr(
         settings_module,
-        "get_notification_manager",
-        lambda: SimpleNamespace(notify_error=notifications.append),
+        "_settings_failure_callback",
+        lambda: failures.append(True),
     )
 
     settings_module._run_settings_ui()
 
-    assert notifications == []
+    assert failures == []
     assert settings_module._overlay_unavailable is True
     assert requests.empty()
     err = capsys.readouterr().err
@@ -563,7 +561,7 @@ def test_overlay_only_startup_failure_is_quiet_and_disables_overlay(
 
 def test_overlay_startup_failure_before_request_is_quiet(monkeypatch, capsys):
     requests = queue.Queue()
-    notifications = []
+    failures = []
     monkeypatch.setattr(settings_module, "_settings_requests", requests)
     monkeypatch.setattr(
         settings_module, "_settings_thread", settings_module.threading.current_thread()
@@ -580,13 +578,13 @@ def test_overlay_startup_failure_before_request_is_quiet(monkeypatch, capsys):
     )
     monkeypatch.setattr(
         settings_module,
-        "get_notification_manager",
-        lambda: SimpleNamespace(notify_error=notifications.append),
+        "_settings_failure_callback",
+        lambda: failures.append(True),
     )
 
     settings_module._run_settings_ui(return_focus=True)
 
-    assert notifications == []
+    assert failures == []
     assert settings_module._overlay_unavailable is True
     assert "Recording overlay unavailable (RuntimeError)." in capsys.readouterr().err
 
@@ -936,7 +934,6 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(False)
     window.logging_var = FakeValue(True)
     window.pause_media_var = FakeValue(False)
@@ -960,7 +957,6 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
         ("device", "cpu"),
         ("microphone", None),
         ("language", None),
-        ("enable_notifications", True),
         ("show_recording_overlay", False),
         ("enable_logging", True),
         ("start_with_windows", True),
@@ -1020,7 +1016,6 @@ def test_save_rejects_invalid_hotkey_without_persisting_changes(monkeypatch):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
@@ -1069,7 +1064,6 @@ def test_save_rejects_non_numeric_setting_and_restores_persisted_value(monkeypat
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
@@ -1150,7 +1144,6 @@ def test_save_rejects_non_finite_numeric_setting(monkeypatch):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
@@ -1206,7 +1199,6 @@ def test_save_rejects_blank_ollama_settings_when_cleanup_enabled(
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
@@ -1323,7 +1315,6 @@ def test_save_accepts_supported_or_auto_detect_language(monkeypatch, language):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue(language)
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)

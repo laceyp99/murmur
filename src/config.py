@@ -34,7 +34,6 @@ DEFAULT_CONFIG = {
     "max_recording_duration": 300,
     "enable_logging": False,
     "enable_statistics": True,
-    "enable_notifications": False,
     "show_recording_overlay": True,
     "start_with_windows": True,
     "pause_media_while_recording": True,
@@ -54,7 +53,6 @@ DEFAULT_CONFIG = {
 _BOOLEAN_KEYS = {
     "enable_statistics",
     "enable_logging",
-    "enable_notifications",
     "show_recording_overlay",
     "start_with_windows",
     "pause_media_while_recording",
@@ -303,6 +301,14 @@ class Config:
             self._startup_notice = None
             return notice
 
+    def add_startup_notice(self, notice: str) -> None:
+        """Add a notice to the Settings banner alongside any config repair."""
+        with self._lock:
+            if self._startup_notice:
+                self._startup_notice = f"{self._startup_notice}\n{notice}"
+            else:
+                self._startup_notice = notice
+
     def get_startup_notice(self) -> str | None:
         """Keep a recovery notice available for Settings until it is dismissed."""
         with self._lock:
@@ -352,11 +358,6 @@ class Config:
     def vad_silence_duration_ms(self) -> int:
         """Get the silence duration required to close a VAD segment."""
         return self.get("vad_silence_duration_ms", 400)
-
-    @property
-    def enable_notifications(self) -> bool:
-        """Get the notifications setting."""
-        return self.get("enable_notifications", False)
 
     @property
     def show_recording_overlay(self) -> bool:

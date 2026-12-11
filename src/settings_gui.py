@@ -30,7 +30,6 @@ from .input_devices import (
 )
 from .llm_postprocess import check_ollama_connection
 from .logger import get_logger
-from .notifications import get_notification_manager
 from .recording_overlay import RecordingOverlay
 from .settings_schema import (
     SETTINGS_BY_KEY,
@@ -276,12 +275,19 @@ _settings_thread = None
 _settings_thread_lock = threading.Lock()
 _overlay_unavailable = False
 _overlay_cancel_callback = None
+_settings_failure_callback = None
 
 
 def set_overlay_cancel_callback(callback):
     """Register cancellation without creating the UI or capturing an old callback."""
     global _overlay_cancel_callback
     _overlay_cancel_callback = callback
+
+
+def set_settings_failure_callback(callback):
+    """Register how the app reports that the Settings UI could not start."""
+    global _settings_failure_callback
+    _settings_failure_callback = callback
 
 
 def _dispatch_overlay_cancel(session):
@@ -311,7 +317,15 @@ def _drain_settings_requests():
 def _report_settings_ui_failure(exc):
     message = f"Failed to open settings: {exc}"
     print(message, file=sys.stderr)
-    get_notification_manager().notify_error(message)
+    callback = _settings_failure_callback
+    if callback is not None:
+        try:
+            callback()
+        except Exception as exc:
+            print(
+                f"Settings failure report failed ({type(exc).__name__}).",
+                file=sys.stderr,
+            )
 
 
 def _report_overlay_unavailable(exc):
@@ -721,9 +735,6 @@ class SettingsWindow:
             master=self.root,
             value=str(self.config.language) if self.config.language else "",
         )
-        self.notify_var = tk.BooleanVar(
-            master=self.root, value=self.config.enable_notifications
-        )
         self.overlay_var = tk.BooleanVar(
             master=self.root, value=self.config.show_recording_overlay
         )
@@ -760,7 +771,6 @@ class SettingsWindow:
                 "model": self.model_var,
                 "device": self.device_var,
                 "language": self.lang_var,
-                "enable_notifications": self.notify_var,
                 "show_recording_overlay": self.overlay_var,
                 "enable_logging": self.logging_var,
                 "enable_statistics": self.statistics_var,
@@ -778,17 +788,16 @@ class SettingsWindow:
         self._add_microphone_row(general, 0)
         self._add_text_row(general, 1, "Hotkey", self.hotkey_var, stacked=True)
         self._add_switch(general, 2, "Show recording overlay", self.overlay_var)
-        self._add_switch(general, 3, "Enable notifications", self.notify_var)
-        self._add_switch(general, 4, "Start with Windows", self.autostart_var)
+        self._add_switch(general, 3, "Start with Windows", self.autostart_var)
         self._add_switch(
             general,
-            5,
+            4,
             "Pause media while recording",
             self.pause_media_var,
         )
         self._add_switch(
             general,
-            6,
+            5,
             "Keep microphone ready",
             self.keep_microphone_ready_var,
         )
@@ -1671,7 +1680,6 @@ class SettingsWindow:
             if hasattr(self, "_microphone_choices")
             else self.config.get("microphone"),
             "language": lang,
-            "enable_notifications": self.notify_var.get(),
             "show_recording_overlay": self.overlay_var.get(),
             "enable_logging": self.logging_var.get(),
             "start_with_windows": self.autostart_var.get(),
