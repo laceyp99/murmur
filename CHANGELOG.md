@@ -7,6 +7,25 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-11
+
+### Removed
+
+- Windows toast notifications and the **Enable notifications** setting. The
+  recording overlay now carries this feedback, and `tools\register_toast_icon.py`
+  is gone.
+
+### Changed
+
+- Copied text with a caveat shows a green pill that names it:
+  `Copied; mic disconnected`, `Copied; stopped at 5 min limit` (your limit),
+  `Copied; some audio lost`, or `Copied without cleanup`. `Copied; some audio
+  lost` was previously an amber warning.
+- If your saved hotkey is reset to `ctrl+shift+space` at startup, an amber pill
+  says so for about 5 seconds and the Settings banner repeats the reason.
+- If the Settings window cannot start at all, the tray menu status reads
+  `Settings unavailable`.
+
 ## [0.2.8] - 2026-12-09
 
 ### Changed
