@@ -322,8 +322,9 @@ little background playback may enter the opening audio.
 
 The overlay does not take focus. Turn it off with **Settings > General > Show
 recording overlay**. With it disabled, the tray status changes from
-`Preparing...` to `Recording...` when capture starts. Other feedback then
-appears only in the console.
+`Preparing...` to `Recording...` when capture starts. A startup hotkey reset
+still appears in the Settings banner. Copy caveats and errors appear only in
+console output, which is not visible when murmur runs in the background.
 
 ## Development checks
 
