@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from src.config import DEFAULT_CONFIG
+from src.config import DEFAULT_CONFIG, StartupNotice
 from src.hotkey import HotkeyManager, HotkeyState, RecordingRequest
 from src.session import Session, Stage
 
@@ -240,8 +240,8 @@ class FakeStartupConfig:
     def get_startup_notice(self):
         return self._startup_notice
 
-    def add_startup_notice(self, message):
-        self.added_notices.append(message)
+    def add_setting_repair(self, key, saved, now, reason="was invalid"):
+        self.added_notices.append((key, saved, now, reason))
 
 
 class FakeStartupHotkeyManager:
@@ -594,7 +594,7 @@ def test_start_recovers_from_invalid_configured_hotkey(monkeypatch, overlay_call
     ]
     assert config.set_calls == [("hotkey", DEFAULT_CONFIG["hotkey"])]
     assert config.added_notices == [
-        "Configured hotkey 'not-a-real-key' was invalid and has been reset to 'ctrl+shift+space'."
+        ("hotkey", "not-a-real-key", "ctrl+shift+space", "was invalid")
     ]
     assert overlay_calls == [
         (main_module.NOTICE, 0, "Hotkey reset to ctrl+shift+space")
@@ -636,9 +636,9 @@ def test_start_exits_when_valid_hotkey_registration_still_fails(
 def test_start_preserves_config_recovery_notice_for_settings(overlay_calls):
     config = FakeStartupConfig(
         DEFAULT_CONFIG["hotkey"],
-        startup_notice=(
-            "Config file was unreadable and has been reset to defaults. "
-            "The original file was backed up to 'config.corrupt-20260601010101000000.json'."
+        startup_notice=StartupNotice(
+            backup_name="config.corrupt-20260601010101000000.json",
+            restored_defaults=True,
         ),
     )
     hotkey_manager = FakeStartupHotkeyManager(config, lambda hotkey: True)
@@ -772,7 +772,7 @@ def test_start_recovers_from_runtime_hotkey_registration_failure(
     ]
     assert config.set_calls == [("hotkey", DEFAULT_CONFIG["hotkey"])]
     assert config.added_notices == [
-        "Configured hotkey 'ctrl+alt+space' could not be registered (keyboard hook unavailable) and has been reset to 'ctrl+shift+space'."
+        ("hotkey", "ctrl+alt+space", "ctrl+shift+space", "couldn't be registered")
     ]
     assert overlay_calls == [
         (main_module.NOTICE, 0, "Hotkey reset to ctrl+shift+space")

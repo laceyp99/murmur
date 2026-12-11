@@ -25,6 +25,9 @@ Release versions are declared in `pyproject.toml`.
   says so for about 5 seconds and the Settings banner repeats the reason.
 - If the Settings window cannot start at all, the tray menu status reads
   `Settings unavailable`.
+- The Settings repair banner is now a single row that says what happened, such
+  as `Hotkey reset` or `3 settings repaired`. **Details** lists each repaired
+  setting's saved and new value, names the backup file, and can open its folder.
 
 ## [0.2.8] - 2026-12-09
 

@@ -241,6 +241,7 @@ class MurmurApp:
             print("Warning: Could not keep microphone ready; using on-demand capture")
 
         # Register hotkey
+        configured_hotkey = self.config.hotkey
         success = self.hotkey_manager.register(
             on_start=self._on_recording_start,
             on_stop=self._on_recording_stop,
@@ -268,7 +269,7 @@ class MurmurApp:
 
         config_notice = self.config.get_startup_notice()
         if config_notice:
-            print(f"Warning: {config_notice}")
+            print(f"Warning: {config_notice.describe()}")
 
         print(f"\n{'=' * 50}")
         print("murmur - Local Speech-to-Text")
@@ -290,8 +291,14 @@ class MurmurApp:
 
         if success and should_retry_registration:
             # The saved hotkey changed under the user; say so in Settings too.
-            if recovery_message:
-                self.config.add_startup_notice(recovery_message)
+            self.config.add_setting_repair(
+                "hotkey",
+                saved=configured_hotkey,
+                now=self.config.hotkey,
+                reason="was invalid"
+                if not is_hotkey_valid(configured_hotkey)
+                else "couldn't be registered",
+            )
             self._show_overlay(NOTICE, f"Hotkey reset to {self.config.hotkey}")
         else:
             # Start the shared UI thread now so the first recording shows promptly.

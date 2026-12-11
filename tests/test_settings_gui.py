@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from src import settings_gui as settings_module
-from src.config import DEFAULT_CONFIG, ConfigError
+from src.config import DEFAULT_CONFIG, ConfigError, SettingRepair, StartupNotice
 
 
 def test_overlay_cancel_dispatch_uses_latest_callback_and_session(monkeypatch):
@@ -273,7 +273,7 @@ def test_config_failure_restores_autostart_or_reports_rollback_failure(
     assert ("could not be restored" in message) is rollback_fails
 
 
-def test_startup_notice_banner_shows_body_and_dismisses_without_saving(monkeypatch):
+def _banner_widgets(monkeypatch, notice):
     banner = Mock()
     label_factory = Mock()
     button_factory = Mock()
@@ -288,21 +288,51 @@ def test_startup_notice_banner_shows_body_and_dismisses_without_saving(monkeypat
         ),
     )
     config = FakeConfig()
-    config.startup_notice = "model: 'invalid' repaired to 'base'"
+    config.startup_notice = notice
     window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
     window.root = object()
     window.config = config
     window._startup_notice = config.get_startup_notice()
-
     window._add_startup_notice(row=1)
+    labels = [call.kwargs.get("text") for call in label_factory.call_args_list]
+    buttons = {
+        call.kwargs["text"]: call.kwargs["command"]
+        for call in button_factory.call_args_list
+    }
+    return window, config, banner, labels, buttons
 
-    label_texts = [call.kwargs.get("text") for call in label_factory.call_args_list]
-    assert config.startup_notice in label_texts
-    button_factory.assert_called_once()
-    assert button_factory.call_args.kwargs["text"] == "Dismiss"
-    assert config.set_calls == []
+
+def test_single_hotkey_reset_banner_is_one_row_without_details(monkeypatch):
+    notice = StartupNotice(
+        repairs=[SettingRepair("Hotkey", "ctrl+notakey", "ctrl+shift+space")]
+    )
+
+    _, _, _, labels, buttons = _banner_widgets(monkeypatch, notice)
+
+    assert labels == [
+        "⚠ Hotkey reset",
+        "'ctrl+notakey' was invalid, now ctrl+shift+space",
+    ]
+    assert list(buttons) == ["Dismiss"]
+
+
+def test_multi_repair_banner_offers_details_and_dismisses_without_saving(
+    monkeypatch,
+):
+    notice = StartupNotice(
+        repairs=[
+            SettingRepair("Sample rate", "null", "16,000 Hz"),
+            SettingRepair("Hotkey", "ctrl+notakey", "ctrl+shift+space"),
+        ],
+        backup_name="config.corrupt-1.json",
+    )
+
+    window, config, banner, labels, buttons = _banner_widgets(monkeypatch, notice)
+
+    assert labels == ["⚠ 2 settings repaired", "Sample rate, Hotkey"]
+    assert list(buttons) == ["Details", "Dismiss"]
     assert config.consume_calls == 0
-    button_factory.call_args.kwargs["command"]()
+    buttons["Dismiss"]()
 
     assert config.startup_notice is None
     assert config.consume_calls == 1

@@ -16,7 +16,7 @@ flowchart LR
     Existing -->|yes| Focus["Focus existing window"]
     Existing -->|no| Open["Create tabbed settings window"]
     Open --> Recovery{"Settings repaired at startup?"}
-    Recovery -->|yes| Banner["Show repair banner with Dismiss"]
+    Recovery -->|yes| Banner["Show one-row repair banner with Details and Dismiss"]
     Recovery -->|no| Edit["Edit unsaved values"]
     Banner --> Edit
     Focus --> Edit
@@ -99,13 +99,15 @@ and keeps a repair notice for the next time you open Settings during that run.
 Before runtime components start, murmur also checks the types and numeric ranges
 of saved settings. Invalid fields return to their defaults while valid settings
 and unknown keys are preserved. The original file is backed up using the same
-`config.corrupt-*.json` naming pattern. A compact amber warning banner above the
-Settings tabs names the repaired settings and their replacement values. The same
-banner explains a startup hotkey reset.
-It has only a **Dismiss** action. Closing Settings without dismissing the banner
-keeps it for the next Settings visit during the same app run. Dismiss clears the
-notice without saving or changing settings. The banner does not open Settings
-automatically and does not offer configuration or backup folder links.
+`config.corrupt-*.json` naming pattern. A one-row amber banner above the Settings
+tabs says what happened, such as `Hotkey reset` with the old and new value, or
+`3 settings repaired` with their names. The same banner reports a startup hotkey
+reset. When there is more than one repair or a backup file, **Details** opens a
+small window listing each setting's saved value and its replacement, the backup
+file name, and an **Open folder** button. Closing Settings without dismissing the
+banner keeps it for the next Settings visit during the same app run. **Dismiss**
+clears the notice without saving or changing settings. The banner does not open
+Settings automatically.
 
 Training data logging requires the JSON boolean `true`; strings such
 as `"false"` and numeric values do not enable it.
