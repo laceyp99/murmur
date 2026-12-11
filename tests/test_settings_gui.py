@@ -275,15 +275,14 @@ def test_config_failure_restores_autostart_or_reports_rollback_failure(
 
 def test_startup_notice_banner_shows_body_and_dismisses_without_saving(monkeypatch):
     banner = Mock()
-    textbox = Mock()
+    label_factory = Mock()
     button_factory = Mock()
     monkeypatch.setattr(
         settings_module,
         "ctk",
         SimpleNamespace(
             CTkFrame=Mock(return_value=banner),
-            CTkLabel=Mock(),
-            CTkTextbox=Mock(return_value=textbox),
+            CTkLabel=label_factory,
             CTkButton=button_factory,
             CTkFont=Mock(),
         ),
@@ -297,8 +296,8 @@ def test_startup_notice_banner_shows_body_and_dismisses_without_saving(monkeypat
 
     window._add_startup_notice(row=1)
 
-    textbox.insert.assert_called_once_with("1.0", config.startup_notice)
-    textbox.configure.assert_called_once_with(state="disabled")
+    label_texts = [call.kwargs.get("text") for call in label_factory.call_args_list]
+    assert config.startup_notice in label_texts
     button_factory.assert_called_once()
     assert button_factory.call_args.kwargs["text"] == "Dismiss"
     assert config.set_calls == []

@@ -933,19 +933,22 @@ class SettingsWindow:
             border_width=1,
             hover_color=("#F0DCA9", "#57421E"),
         ).grid(row=0, column=1, sticky="ne", padx=(8, 12), pady=(8, 2))
-        notice_text = ctk.CTkTextbox(
+        # A wrapping label sizes the banner to the notice instead of a fixed box.
+        notice_text = ctk.CTkLabel(
             banner,
-            height=52,
-            wrap="word",
-            fg_color="transparent",
-            text_color=("#5D431B", "#F1D8AA"),  # ty: ignore[invalid-argument-type]
-            border_width=0,
+            text=self._startup_notice or "",
+            text_color=("#5D431B", "#F1D8AA"),
+            anchor="w",
+            justify="left",
+            wraplength=600,
         )
         notice_text.grid(
-            row=1, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8)
+            row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 10)
         )
-        notice_text.insert("1.0", self._startup_notice)
-        notice_text.configure(state="disabled")
+        banner.bind(
+            "<Configure>",
+            lambda event: notice_text.configure(wraplength=max(event.width - 32, 200)),
+        )
         self._startup_notice_banner = banner
 
     def _dismiss_startup_notice(self):
