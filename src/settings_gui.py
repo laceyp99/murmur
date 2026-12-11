@@ -3,6 +3,7 @@
 import contextlib
 import ctypes
 import math
+import os
 import queue
 import sys
 import threading
@@ -30,7 +31,6 @@ from .input_devices import (
 )
 from .llm_postprocess import check_ollama_connection
 from .logger import get_logger
-from .notifications import get_notification_manager
 from .recording_overlay import RecordingOverlay
 from .settings_schema import (
     SETTINGS_BY_KEY,
@@ -275,13 +275,27 @@ _ollama_connection_test_results = queue.Queue()
 _settings_thread = None
 _settings_thread_lock = threading.Lock()
 _overlay_unavailable = False
+# Startup notice banner colors as (light, dark) pairs.
+_NOTICE_FILL = ("#FFF4D6", "#3A2C13")
+_NOTICE_BORDER = ("#B7791F", "#A87928")
+_NOTICE_ACCENT = ("#704400", "#FFD27F")
+_NOTICE_TEXT = ("#5D431B", "#F1D8AA")
+_NOTICE_HOVER = ("#F0DCA9", "#57421E")
+
 _overlay_cancel_callback = None
+_settings_failure_callback = None
 
 
 def set_overlay_cancel_callback(callback):
     """Register cancellation without creating the UI or capturing an old callback."""
     global _overlay_cancel_callback
     _overlay_cancel_callback = callback
+
+
+def set_settings_failure_callback(callback):
+    """Register how the app reports that the Settings UI could not start."""
+    global _settings_failure_callback
+    _settings_failure_callback = callback
 
 
 def _dispatch_overlay_cancel(session):
@@ -311,7 +325,15 @@ def _drain_settings_requests():
 def _report_settings_ui_failure(exc):
     message = f"Failed to open settings: {exc}"
     print(message, file=sys.stderr)
-    get_notification_manager().notify_error(message)
+    callback = _settings_failure_callback
+    if callback is not None:
+        try:
+            callback()
+        except Exception as exc:
+            print(
+                f"Settings failure report failed ({type(exc).__name__}).",
+                file=sys.stderr,
+            )
 
 
 def _report_overlay_unavailable(exc):
@@ -721,9 +743,6 @@ class SettingsWindow:
             master=self.root,
             value=str(self.config.language) if self.config.language else "",
         )
-        self.notify_var = tk.BooleanVar(
-            master=self.root, value=self.config.enable_notifications
-        )
         self.overlay_var = tk.BooleanVar(
             master=self.root, value=self.config.show_recording_overlay
         )
@@ -760,7 +779,6 @@ class SettingsWindow:
                 "model": self.model_var,
                 "device": self.device_var,
                 "language": self.lang_var,
-                "enable_notifications": self.notify_var,
                 "show_recording_overlay": self.overlay_var,
                 "enable_logging": self.logging_var,
                 "enable_statistics": self.statistics_var,
@@ -778,17 +796,16 @@ class SettingsWindow:
         self._add_microphone_row(general, 0)
         self._add_text_row(general, 1, "Hotkey", self.hotkey_var, stacked=True)
         self._add_switch(general, 2, "Show recording overlay", self.overlay_var)
-        self._add_switch(general, 3, "Enable notifications", self.notify_var)
-        self._add_switch(general, 4, "Start with Windows", self.autostart_var)
+        self._add_switch(general, 3, "Start with Windows", self.autostart_var)
         self._add_switch(
             general,
-            5,
+            4,
             "Pause media while recording",
             self.pause_media_var,
         )
         self._add_switch(
             general,
-            6,
+            5,
             "Keep microphone ready",
             self.keep_microphone_ready_var,
         )
@@ -897,47 +914,141 @@ class SettingsWindow:
         ctk.CTkButton(button_bar, text="Save", command=self._save).grid(row=0, column=2)
 
     def _add_startup_notice(self, row):
+        notice = self._startup_notice
+        if notice is None:
+            return
         banner = ctk.CTkFrame(
             self.root,
-            fg_color=("#FFF4D6", "#3A2C13"),
-            border_color=("#B7791F", "#A87928"),
+            fg_color=_NOTICE_FILL,
+            border_color=_NOTICE_BORDER,
             border_width=1,
         )
         banner.grid(row=row, column=0, sticky="ew", padx=24, pady=(4, 4))
-        banner.grid_columnconfigure(0, weight=1)
+        # One row: what happened, a short summary, then the actions.
+        banner.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(
             banner,
-            text="⚠ Settings were repaired",
-            text_color=("#704400", "#FFD27F"),
-            font=ctk.CTkFont(size=15, weight="bold"),
+            text=f"⚠ {notice.title}",
+            text_color=_NOTICE_ACCENT,
+            font=ctk.CTkFont(size=13, weight="bold"),
+        ).grid(row=0, column=0, sticky="w", padx=(12, 8), pady=6)
+        ctk.CTkLabel(
+            banner,
+            text=notice.summary,
+            text_color=_NOTICE_TEXT,
             anchor="w",
-        ).grid(row=0, column=0, sticky="ew", padx=(12, 8), pady=(8, 2))
+        ).grid(row=0, column=1, sticky="ew", pady=6)
+        column = 2
+        if notice.has_details:
+            ctk.CTkButton(
+                banner,
+                text="Details",
+                command=self._show_startup_notice_details,
+                width=0,
+                height=24,
+                fg_color="transparent",
+                hover_color=_NOTICE_HOVER,
+                text_color=_NOTICE_ACCENT,
+                font=ctk.CTkFont(size=12, underline=True),
+            ).grid(row=0, column=column, padx=(8, 4), pady=6)
+            column += 1
         ctk.CTkButton(
             banner,
             text="Dismiss",
             command=self._dismiss_startup_notice,
-            width=76,
-            height=26,
+            width=72,
+            height=24,
             fg_color="transparent",
-            text_color=("#704400", "#FFD27F"),
-            border_color=("#B7791F", "#A87928"),
+            text_color=_NOTICE_ACCENT,
+            border_color=_NOTICE_BORDER,
             border_width=1,
-            hover_color=("#F0DCA9", "#57421E"),
-        ).grid(row=0, column=1, sticky="ne", padx=(8, 12), pady=(8, 2))
-        notice_text = ctk.CTkTextbox(
-            banner,
-            height=52,
-            wrap="word",
-            fg_color="transparent",
-            text_color=("#5D431B", "#F1D8AA"),  # ty: ignore[invalid-argument-type]
-            border_width=0,
-        )
-        notice_text.grid(
-            row=1, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8)
-        )
-        notice_text.insert("1.0", self._startup_notice)
-        notice_text.configure(state="disabled")
+            hover_color=_NOTICE_HOVER,
+        ).grid(row=0, column=column, padx=(4, 8), pady=6)
         self._startup_notice_banner = banner
+
+    def _show_startup_notice_details(self):
+        """Open a small modal listing each repaired setting."""
+        notice = self._startup_notice
+        if notice is None:
+            return
+        dialog = ctk.CTkToplevel(self.root)
+        dialog.title(_APP_DISPLAY_NAME)
+        icon_path = get_app_icon_path()
+        if icon_path is not None:
+            # An explicit icon stops CTkToplevel from swapping in its default one.
+            with contextlib.suppress(tk.TclError):
+                dialog.iconbitmap(str(icon_path))
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        dialog.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            dialog,
+            text=f"⚠ {notice.title}",
+            text_color=_NOTICE_ACCENT,
+            font=ctk.CTkFont(size=14, weight="bold"),
+            anchor="w",
+        ).grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 8))
+        row = 1
+        if notice.repairs:
+            table = ctk.CTkFrame(dialog, fg_color="transparent")
+            table.grid(row=row, column=0, sticky="ew", padx=16)
+            row += 1
+            for column, heading in enumerate(("Setting", "Saved value", "Now")):
+                ctk.CTkLabel(table, text=heading, text_color="gray60", anchor="w").grid(
+                    row=0, column=column, sticky="w", padx=(0, 18)
+                )
+            mono = ctk.CTkFont(family="Consolas", size=12)
+            for index, repair in enumerate(notice.repairs, start=1):
+                ctk.CTkLabel(table, text=repair.label, anchor="w").grid(
+                    row=index, column=0, sticky="w", padx=(0, 18), pady=2
+                )
+                ctk.CTkLabel(table, text=repair.saved, font=mono, anchor="w").grid(
+                    row=index, column=1, sticky="w", padx=(0, 18), pady=2
+                )
+                ctk.CTkLabel(table, text=repair.now, font=mono, anchor="w").grid(
+                    row=index, column=2, sticky="w", pady=2
+                )
+        notes = []
+        if notice.restored_defaults:
+            notes.append(
+                "The saved settings file couldn't be read, so every setting "
+                "was restored to its default."
+            )
+        elif notice.backup_name:
+            notes.append("Other settings were kept.")
+        if notice.backup_name:
+            notes.append(f"Your original file was backed up as {notice.backup_name}.")
+        if notes:
+            ctk.CTkLabel(
+                dialog,
+                text="\n".join(notes),
+                text_color="gray70",
+                anchor="w",
+                justify="left",
+                wraplength=460,
+            ).grid(row=row, column=0, sticky="ew", padx=16, pady=(10, 0))
+            row += 1
+        buttons = ctk.CTkFrame(dialog, fg_color="transparent")
+        buttons.grid(row=row, column=0, sticky="e", padx=16, pady=(14, 14))
+        if notice.backup_name and sys.platform == "win32":
+            ctk.CTkButton(
+                buttons,
+                text="Open folder",
+                width=100,
+                fg_color="transparent",
+                border_width=1,
+                command=self._open_config_folder,
+            ).grid(row=0, column=0, padx=(0, 8))
+        ctk.CTkButton(buttons, text="Close", width=80, command=dialog.destroy).grid(
+            row=0, column=1
+        )
+        dialog.after(50, dialog.grab_set)
+
+    def _open_config_folder(self):
+        try:
+            os.startfile(self.config.config_dir)
+        except OSError as exc:
+            messagebox.showerror(_APP_DISPLAY_NAME, f"Could not open folder: {exc}")
 
     def _dismiss_startup_notice(self):
         self.config.consume_startup_notice()
@@ -1671,7 +1782,6 @@ class SettingsWindow:
             if hasattr(self, "_microphone_choices")
             else self.config.get("microphone"),
             "language": lang,
-            "enable_notifications": self.notify_var.get(),
             "show_recording_overlay": self.overlay_var.get(),
             "enable_logging": self.logging_var.get(),
             "start_with_windows": self.autostart_var.get(),

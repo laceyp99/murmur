@@ -21,6 +21,8 @@ RECORDING = "recording"
 PROCESSING = "processing"
 SUCCESS = "success"
 ERROR = "error"
+# An amber message outside dictation, such as a startup warning.
+NOTICE = "notice"
 CANCELLED = "cancelled"
 CANCELLED_DONE = "cancelled_done"
 CANCELLED_HIDE_MS = 1000
@@ -28,6 +30,7 @@ CANCELLED_HIDE_MS = 1000
 SUCCESS_MESSAGE = "Copied to clipboard"
 SUCCESS_HIDE_MS = 2000
 ERROR_HIDE_MS = 3000
+NOTICE_HIDE_MS = 5000
 ANIMATION_FRAME_MS = 40
 
 # A session's stages only move forward, so a late request cannot rewind it.
@@ -36,6 +39,7 @@ _SESSION_STAGES = {
     PROCESSING: 1,
     SUCCESS: 2,
     ERROR: 2,
+    NOTICE: 2,
     CANCELLED: 3,
     CANCELLED_DONE: 4,
 }
@@ -156,7 +160,7 @@ class RecordingOverlay:
         self._message = (
             "Cancelled"
             if state in {CANCELLED, CANCELLED_DONE}
-            else SUCCESS_MESSAGE
+            else message or SUCCESS_MESSAGE
             if state == SUCCESS
             else message
         )
@@ -173,7 +177,9 @@ class RecordingOverlay:
             remaining = max(0, CANCELLED_HIDE_MS - round(elapsed * 1000))
             self._hide_job = self._master.after(remaining, self._on_hide_timeout)
         elif state != CANCELLED:
-            delay = SUCCESS_HIDE_MS if state == SUCCESS else ERROR_HIDE_MS
+            delay = {SUCCESS: SUCCESS_HIDE_MS, NOTICE: NOTICE_HIDE_MS}.get(
+                state, ERROR_HIDE_MS
+            )
             self._hide_job = self._master.after(delay, self._on_hide_timeout)
         return True
 
@@ -408,7 +414,7 @@ class OverlayWindow:
             icon_left = _TEXT_PADDING * scale
             if state == SUCCESS:
                 _draw_checkmark(canvas, icon_left, center_y, scale)
-            elif state == ERROR:
+            elif state in {ERROR, NOTICE}:
                 _draw_warning(canvas, icon_left, center_y, scale)
             else:
                 _draw_x(canvas, icon_left + 8 * scale, center_y, scale)

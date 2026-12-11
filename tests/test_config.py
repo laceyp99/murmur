@@ -26,33 +26,7 @@ def test_config_defaults(tmp_path, monkeypatch):
     assert cfg.ollama_timeout_seconds == DEFAULT_OLLAMA_TIMEOUT_SECONDS
     assert cfg.ollama_preload_model is True
     assert cfg.show_recording_overlay is True
-    assert cfg.enable_notifications is False
     assert cfg.keep_microphone_ready is False
-
-
-def test_overlay_and_toast_settings_are_independent(tmp_path, monkeypatch):
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    cfg = Config()
-    cfg.update({"show_recording_overlay": False, "enable_notifications": True})
-
-    reloaded = Config()
-
-    assert reloaded.show_recording_overlay is False
-    assert reloaded.enable_notifications is True
-
-
-def test_saved_notification_choice_is_kept_without_migration(tmp_path, monkeypatch):
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    config_dir = tmp_path / config_module.APP_DIR_NAME
-    config_dir.mkdir()
-    (config_dir / "config.json").write_text(
-        json.dumps({"enable_notifications": True}), encoding="utf-8"
-    )
-
-    cfg = Config()
-
-    assert cfg.enable_notifications is True
-    assert cfg.show_recording_overlay is True
 
 
 def test_config_persistence(tmp_path, monkeypatch):
@@ -86,7 +60,9 @@ def test_config_recovers_from_malformed_json_without_overwriting_backup(
     assert backup_files[0].read_text(encoding="utf-8") == '{"hotkey": '
     assert json.loads(config_file.read_text(encoding="utf-8")) == DEFAULT_CONFIG
     notice = cfg.consume_startup_notice()
-    assert "settings were restored to their defaults" in notice
+    assert notice.restored_defaults
+    assert notice.title == "Settings restored to defaults"
+    assert notice.backup_name == backup_files[0].name
     assert cfg.consume_startup_notice() is None
 
 
@@ -104,7 +80,7 @@ def test_config_recovers_from_wrong_shaped_json_payload(tmp_path, monkeypatch):
     assert len(backup_files) == 1
     assert json.loads(backup_files[0].read_text(encoding="utf-8")) == ["ctrl+alt+space"]
     assert json.loads(config_file.read_text(encoding="utf-8")) == DEFAULT_CONFIG
-    assert "Your original file was backed up" in cfg.consume_startup_notice()
+    assert cfg.consume_startup_notice().backup_name == backup_files[0].name
 
 
 def test_config_recovers_from_invalid_utf8_bytes(tmp_path, monkeypatch):
@@ -122,7 +98,7 @@ def test_config_recovers_from_invalid_utf8_bytes(tmp_path, monkeypatch):
     assert len(backup_files) == 1
     assert backup_files[0].read_bytes() == invalid_bytes
     assert json.loads(config_file.read_text(encoding="utf-8")) == DEFAULT_CONFIG
-    assert "Your original file was backed up" in cfg.consume_startup_notice()
+    assert cfg.consume_startup_notice().backup_name == backup_files[0].name
 
 
 @pytest.mark.parametrize(
@@ -320,7 +296,8 @@ def test_invalid_ollama_enablement_disables_cleanup(
 
     assert repaired.ollama_enabled is False
     assert repaired.ollama_endpoint == saved["ollama_endpoint"]
-    assert "Ollama cleanup: off" in repaired.consume_startup_notice()
+    repairs = repaired.consume_startup_notice().repairs
+    assert [(r.label, r.now) for r in repairs] == [("Ollama cleanup", "off")]
     assert (
         json.loads(cfg.config_file.read_text(encoding="utf-8"))["ollama_enabled"]
         is False
@@ -338,7 +315,8 @@ def test_recovery_notice_lists_repaired_speaker_names_plainly(tmp_path, monkeypa
     monkeypatch.setenv("APPDATA", str(tmp_path))
     Config().update({"speaker_names": "Pat"})
 
-    assert "Speaker names: Pat." in Config().consume_startup_notice()
+    (repair,) = Config().consume_startup_notice().repairs
+    assert (repair.label, repair.saved, repair.now) == ("Speaker names", "Pat", "Pat")
 
 
 def test_recovery_notice_stays_available_until_dismissed_without_saving(
@@ -352,8 +330,12 @@ def test_recovery_notice_stays_available_until_dismissed_without_saving(
     settings = repaired.get_all()
 
     notice = repaired.get_startup_notice()
-    assert "Sample rate: 16,000 Hz" in notice
-    assert "Ollama cleanup: off" in notice
+    assert [(r.label, r.saved, r.now) for r in notice.repairs] == [
+        ("Ollama cleanup", "false", "off"),
+        ("Sample rate", "null", "16,000 Hz"),
+    ]
+    assert notice.title == "2 settings repaired"
+    assert notice.summary == "Ollama cleanup, Sample rate"
     assert repaired.get_startup_notice() == notice
     assert repaired.consume_startup_notice() == notice
     assert repaired.get_startup_notice() is None
@@ -451,4 +433,38 @@ def test_statistics_missing_flag_defaults_on_and_uses_account_path(
     assert (
         config_module.get_statistics_db_path().parent
         == config_module.get_training_data_dir().parent
+    )
+
+
+def test_hotkey_reset_alone_fits_on_one_banner_row(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    cfg = Config()
+
+    cfg.add_setting_repair("hotkey", saved="ctrl+notakey", now="ctrl+shift+space")
+
+    notice = cfg.get_startup_notice()
+    assert notice.title == "Hotkey reset"
+    assert notice.summary == "'ctrl+notakey' was invalid, now ctrl+shift+space"
+    assert not notice.has_details
+
+
+def test_added_repair_joins_config_repairs_and_keeps_backup(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    Config().update({"sample_rate": None})
+    cfg = Config()
+
+    cfg.add_setting_repair(
+        "hotkey",
+        saved="ctrl+alt+x",
+        now="ctrl+shift+space",
+        reason="couldn't be registered",
+    )
+
+    notice = cfg.get_startup_notice()
+    assert notice.title == "2 settings repaired"
+    assert [r.saved for r in notice.repairs] == ["null", "ctrl+alt+x"]
+    assert notice.backup_name is not None
+    assert notice.has_details
+    assert (
+        "'ctrl+alt+x' couldn't be registered, now ctrl+shift+space" in notice.describe()
     )

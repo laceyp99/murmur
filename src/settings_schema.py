@@ -73,14 +73,6 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         restart_required=True,
     ),
     SettingMetadata(
-        key="enable_notifications",
-        label="Enable notifications",
-        tab="General",
-        control="bool",
-        value_type="bool",
-        default=DEFAULT_CONFIG["enable_notifications"],
-    ),
-    SettingMetadata(
         key="show_recording_overlay",
         label="Show recording overlay",
         tab="General",

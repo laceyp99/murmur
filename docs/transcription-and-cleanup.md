@@ -78,8 +78,7 @@ while you speak instead of after Stop. Only one warmup runs at a time. Warmup
 only checks for the configured installed model and attempts to load it into
 memory; it does not download a missing model. If the client cannot be built, the
 request fails, or the response fails the acceptance gate, the local cleanup
-result is returned, and the copied notification reads "Copied to clipboard
-without Ollama cleanup."
+result is returned, and the overlay reads "Copied without cleanup."
 
 During dictation, connecting to Ollama is capped at 5 seconds per address;
 `ollama_timeout_seconds` (5 to 300 seconds, default 15) covers model loading

@@ -10,7 +10,7 @@ the full recording remains available as a fallback.
 
 | Requirement | Purpose | Required? |
 | --- | --- | --- |
-| Windows 10 or 11 | Global hotkeys, tray integration, and Windows media/notification features | Yes |
+| Windows 10 or 11 | Global hotkeys, tray integration, and Windows media features | Yes |
 | [uv](https://docs.astral.sh/uv/) | Installs Python 3.12 and the locked dependencies for source installs | Source installs only |
 | Microphone | Audio capture through `sounddevice` | Yes |
 | NVIDIA GPU and CUDA-enabled PyTorch | Faster Whisper inference | Optional; CPU fallback is supported |
@@ -295,13 +295,25 @@ The recording pill appears after the microphone starts successfully. A failed
 start shows a short error instead. Other errors, such as `No speech detected`,
 also appear in the pill.
 
-If microphone input overflows, recording continues and Murmur preserves the
-audio it receives. After copying, the pill shows an amber warning and
-`Copied; some audio lost` for about 3 seconds. Review the text before
-pasting. Enabled Windows notifications show `Some audio was lost. Check the
-copied text.` A content-safe console warning is emitted once per
-affected recording at finalization. Other error overlays also hide after about
-3 seconds. Missing audio cannot be recovered by offline transcription.
+A green check means the text is on your clipboard. When the copied text has a
+caveat, the pill names it for about 2 seconds:
+
+| Pill | Meaning |
+| --- | --- |
+| `Copied; mic disconnected` | The microphone stopped mid-recording. Text after that point is missing. |
+| `Copied; stopped at 5 min limit` | Recording reached `max_recording_duration`. The pill shows your limit. |
+| `Copied; some audio lost` | Microphone input overflowed, so parts of the audio are missing. |
+| `Copied without cleanup` | Ollama cleanup failed or was unavailable, so you got the locally cleaned text. |
+
+Review the text before pasting after any of these. Missing audio cannot be
+recovered by offline transcription. Amber errors, such as
+`Couldn't copy to clipboard`, mean nothing was copied and hide after about 3
+seconds.
+
+If your saved hotkey is invalid or another app already uses it, murmur switches to
+`ctrl+shift+space` at startup. An amber pill shows `Hotkey reset to
+ctrl+shift+space` for about 5 seconds, and the Settings banner repeats the
+reason.
 
 By default, the microphone opens on the hotkey and closes between recordings.
 If your first words get cut off, turn on **Settings > General > Keep microphone
@@ -310,18 +322,9 @@ little background playback may enter the opening audio.
 
 The overlay does not take focus. Turn it off with **Settings > General > Show
 recording overlay**. With it disabled, the tray status changes from
-`Preparing...` to `Recording...` when capture starts. Windows toast notifications
-are off by default and can be enabled separately with **Enable notifications**.
-
-If you enable notifications, run this once to show the murmur icon on Windows
-toasts:
-
-```powershell
-uv run python tools\register_toast_icon.py
-```
-
-Run it again after changing `app/toast-icon.png`. Add `--remove` to remove the
-registered icon.
+`Preparing...` to `Recording...` when capture starts. A startup hotkey reset
+still appears in the Settings banner. Copy caveats and errors appear only in
+console output, which is not visible when murmur runs in the background.
 
 ## Development checks
 

@@ -4,6 +4,8 @@ from src import recording_overlay as overlay_module
 from src.recording_overlay import (
     ERROR,
     HIDDEN,
+    NOTICE,
+    NOTICE_HIDE_MS,
     PROCESSING,
     RECORDING,
     SUCCESS,
@@ -110,6 +112,12 @@ def test_processing_replaces_recording_animation():
     ("state", "message", "shown_message", "hide_delay"),
     [
         (SUCCESS, "", SUCCESS_MESSAGE, SUCCESS_HIDE_MS),
+        (
+            SUCCESS,
+            "Copied; cleanup skipped",
+            "Copied; cleanup skipped",
+            SUCCESS_HIDE_MS,
+        ),
         (ERROR, "Transcription failed", "Transcription failed", 3000),
         (
             ERROR,
@@ -135,6 +143,20 @@ def test_result_states_stop_animation_and_auto_hide(
     assert overlay.state == HIDDEN
     assert views[0].hide_calls == 1
     assert master.jobs == {}
+
+
+def test_startup_notice_shows_message_then_auto_hides():
+    overlay, master, views = make_overlay()
+
+    assert overlay.request(NOTICE, session=0, message="Settings repaired") is True
+
+    assert views[0].shown[-1][:2] == (NOTICE, "Settings repaired")
+    assert master.delays() == [NOTICE_HIDE_MS]
+
+    master.fire(NOTICE_HIDE_MS)
+
+    assert overlay.state == HIDDEN
+    assert views[0].hide_calls == 1
 
 
 def test_late_events_cannot_hide_or_replace_newer_session():

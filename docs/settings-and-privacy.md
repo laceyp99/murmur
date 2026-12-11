@@ -16,7 +16,7 @@ flowchart LR
     Existing -->|yes| Focus["Focus existing window"]
     Existing -->|no| Open["Create tabbed settings window"]
     Open --> Recovery{"Settings repaired at startup?"}
-    Recovery -->|yes| Banner["Show repair banner with Dismiss"]
+    Recovery -->|yes| Banner["Show one-row repair banner with Details and Dismiss"]
     Recovery -->|no| Edit["Edit unsaved values"]
     Banner --> Edit
     Focus --> Edit
@@ -48,7 +48,7 @@ flowchart LR
 
 | Tab | Controls | Runtime effect |
 | --- | --- | --- |
-| General | Hotkey, microphone, keep microphone ready, recording overlay, notifications, Windows startup, media pause | Microphone preference applies at the next recording without restart. Hotkey registration and keeping the microphone ready require restart; the overlay, notifications, media pause, and startup settings apply without a restart. |
+| General | Hotkey, microphone, keep microphone ready, recording overlay, Windows startup, media pause | Microphone preference applies at the next recording without restart. Hotkey registration and keeping the microphone ready require restart; the overlay, media pause, and startup settings apply without a restart. |
 | VAD | Aggressiveness, speech padding, silence-to-stop duration | Applied to the VAD workers created for recordings; the UI requests a restart after changes. |
 | Transcription | Whisper model, device, language, maximum recording duration | Used by startup-created recorder/transcriber components; restart after changes. |
 | LLM Cleanup | Enablement, endpoint, model, timeout, preload, connection test | The final pass is optional; endpoint/model/preload changes require restart according to the UI notice. |
@@ -99,13 +99,15 @@ and keeps a repair notice for the next time you open Settings during that run.
 Before runtime components start, murmur also checks the types and numeric ranges
 of saved settings. Invalid fields return to their defaults while valid settings
 and unknown keys are preserved. The original file is backed up using the same
-`config.corrupt-*.json` naming pattern. A compact amber warning banner above the
-Settings tabs names the repaired settings and their replacement values, even
-when notifications are off.
-It has only a **Dismiss** action. Closing Settings without dismissing the banner
-keeps it for the next Settings visit during the same app run. Dismiss clears the
-notice without saving or changing settings. The banner does not open Settings
-automatically and does not offer configuration or backup folder links.
+`config.corrupt-*.json` naming pattern. A one-row amber banner above the Settings
+tabs says what happened, such as `Hotkey reset` with the old and new value, or
+`3 settings repaired` with their names. The same banner reports a startup hotkey
+reset. When there is more than one repair or a backup file, **Details** opens a
+small window listing each setting's saved value and its replacement, the backup
+file name, and an **Open folder** button. Closing Settings without dismissing the
+banner keeps it for the next Settings visit during the same app run. **Dismiss**
+clears the notice without saving or changing settings. The banner does not open
+Settings automatically.
 
 Training data logging requires the JSON boolean `true`; strings such
 as `"false"` and numeric values do not enable it.
@@ -148,7 +150,6 @@ The current default values are:
   "max_recording_duration": 300,
   "enable_logging": false,
   "enable_statistics": true,
-  "enable_notifications": false,
   "show_recording_overlay": true,
   "start_with_windows": true,
   "pause_media_while_recording": true,
@@ -163,9 +164,7 @@ The current default values are:
 }
 ```
 
-**Show recording overlay** and **Enable notifications** are independent. The
-overlay is on by default; Windows toast notifications are off by default.
-Turning the overlay off suppresses every overlay state, including errors, while
+**Show recording overlay** is on by default. Turning the overlay off suppresses every overlay state, including errors, while
 tray status and content-safe console messages remain.
 
 The settings save operation writes a temporary file and replaces the config
@@ -318,7 +317,7 @@ sessions are reconciled.
   still a successful session.
 - Median and nearest-rank p95 use successful stop-to-clipboard waits. Timing
   begins before recorder stop and live worker draining, ends after clipboard
-  delivery, and excludes later training-data logging and notifications.
+  delivery, and excludes later training-data logging and overlay feedback.
 - Recording length and inference work differ. Live work overlaps recording;
   stage durations must not be added to infer the user's total wait. Failed
   stage durations are reported separately from successful stage averages.

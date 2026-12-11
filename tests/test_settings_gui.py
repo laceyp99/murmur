@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from src import settings_gui as settings_module
-from src.config import DEFAULT_CONFIG, ConfigError
+from src.config import DEFAULT_CONFIG, ConfigError, SettingRepair, StartupNotice
 
 
 def test_overlay_cancel_dispatch_uses_latest_callback_and_session(monkeypatch):
@@ -120,7 +120,6 @@ def autostart_window(monkeypatch):
         "model": "model",
         "device": "device",
         "lang": "language",
-        "notify": "enable_notifications",
         "overlay": "show_recording_overlay",
         "logging": "enable_logging",
         "pause_media": "pause_media_while_recording",
@@ -274,38 +273,66 @@ def test_config_failure_restores_autostart_or_reports_rollback_failure(
     assert ("could not be restored" in message) is rollback_fails
 
 
-def test_startup_notice_banner_shows_body_and_dismisses_without_saving(monkeypatch):
+def _banner_widgets(monkeypatch, notice):
     banner = Mock()
-    textbox = Mock()
+    label_factory = Mock()
     button_factory = Mock()
     monkeypatch.setattr(
         settings_module,
         "ctk",
         SimpleNamespace(
             CTkFrame=Mock(return_value=banner),
-            CTkLabel=Mock(),
-            CTkTextbox=Mock(return_value=textbox),
+            CTkLabel=label_factory,
             CTkButton=button_factory,
             CTkFont=Mock(),
         ),
     )
     config = FakeConfig()
-    config.enable_notifications = False
-    config.startup_notice = "model: 'invalid' repaired to 'base'"
+    config.startup_notice = notice
     window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
     window.root = object()
     window.config = config
     window._startup_notice = config.get_startup_notice()
-
     window._add_startup_notice(row=1)
+    labels = [call.kwargs.get("text") for call in label_factory.call_args_list]
+    buttons = {
+        call.kwargs["text"]: call.kwargs["command"]
+        for call in button_factory.call_args_list
+    }
+    return window, config, banner, labels, buttons
 
-    textbox.insert.assert_called_once_with("1.0", config.startup_notice)
-    textbox.configure.assert_called_once_with(state="disabled")
-    button_factory.assert_called_once()
-    assert button_factory.call_args.kwargs["text"] == "Dismiss"
-    assert config.set_calls == []
+
+def test_single_hotkey_reset_banner_is_one_row_without_details(monkeypatch):
+    notice = StartupNotice(
+        repairs=[SettingRepair("Hotkey", "ctrl+notakey", "ctrl+shift+space")]
+    )
+
+    _, _, _, labels, buttons = _banner_widgets(monkeypatch, notice)
+
+    assert labels == [
+        "⚠ Hotkey reset",
+        "'ctrl+notakey' was invalid, now ctrl+shift+space",
+    ]
+    assert list(buttons) == ["Dismiss"]
+
+
+def test_multi_repair_banner_offers_details_and_dismisses_without_saving(
+    monkeypatch,
+):
+    notice = StartupNotice(
+        repairs=[
+            SettingRepair("Sample rate", "null", "16,000 Hz"),
+            SettingRepair("Hotkey", "ctrl+notakey", "ctrl+shift+space"),
+        ],
+        backup_name="config.corrupt-1.json",
+    )
+
+    window, config, banner, labels, buttons = _banner_widgets(monkeypatch, notice)
+
+    assert labels == ["⚠ 2 settings repaired", "Sample rate, Hotkey"]
+    assert list(buttons) == ["Details", "Dismiss"]
     assert config.consume_calls == 0
-    button_factory.call_args.kwargs["command"]()
+    buttons["Dismiss"]()
 
     assert config.startup_notice is None
     assert config.consume_calls == 1
@@ -420,7 +447,7 @@ def test_settings_ui_startup_failure_resets_thread_and_reports_error(
 ):
     requests = queue.Queue()
     requests.put("show")
-    notifications = []
+    failures = []
     current_thread = settings_module.threading.current_thread()
 
     monkeypatch.setattr(settings_module, "_settings_requests", requests)
@@ -436,15 +463,15 @@ def test_settings_ui_startup_failure_resets_thread_and_reports_error(
     )
     monkeypatch.setattr(
         settings_module,
-        "get_notification_manager",
-        lambda: SimpleNamespace(notify_error=notifications.append),
+        "_settings_failure_callback",
+        lambda: failures.append(True),
     )
 
     settings_module._run_settings_ui()
 
     assert settings_module._settings_thread is None
     assert requests.empty()
-    assert notifications == ["Failed to open settings: Tk unavailable"]
+    assert failures == [True]
     assert "Failed to open settings: Tk unavailable" in capsys.readouterr().err
 
 
@@ -518,7 +545,7 @@ def test_overlay_only_startup_failure_is_quiet_and_disables_overlay(
 ):
     requests = queue.Queue()
     requests.put(("overlay", "recording", 1, ""))
-    notifications = []
+    failures = []
 
     monkeypatch.setattr(settings_module, "_settings_requests", requests)
     monkeypatch.setattr(
@@ -536,13 +563,13 @@ def test_overlay_only_startup_failure_is_quiet_and_disables_overlay(
     )
     monkeypatch.setattr(
         settings_module,
-        "get_notification_manager",
-        lambda: SimpleNamespace(notify_error=notifications.append),
+        "_settings_failure_callback",
+        lambda: failures.append(True),
     )
 
     settings_module._run_settings_ui()
 
-    assert notifications == []
+    assert failures == []
     assert settings_module._overlay_unavailable is True
     assert requests.empty()
     err = capsys.readouterr().err
@@ -563,7 +590,7 @@ def test_overlay_only_startup_failure_is_quiet_and_disables_overlay(
 
 def test_overlay_startup_failure_before_request_is_quiet(monkeypatch, capsys):
     requests = queue.Queue()
-    notifications = []
+    failures = []
     monkeypatch.setattr(settings_module, "_settings_requests", requests)
     monkeypatch.setattr(
         settings_module, "_settings_thread", settings_module.threading.current_thread()
@@ -580,13 +607,13 @@ def test_overlay_startup_failure_before_request_is_quiet(monkeypatch, capsys):
     )
     monkeypatch.setattr(
         settings_module,
-        "get_notification_manager",
-        lambda: SimpleNamespace(notify_error=notifications.append),
+        "_settings_failure_callback",
+        lambda: failures.append(True),
     )
 
     settings_module._run_settings_ui(return_focus=True)
 
-    assert notifications == []
+    assert failures == []
     assert settings_module._overlay_unavailable is True
     assert "Recording overlay unavailable (RuntimeError)." in capsys.readouterr().err
 
@@ -936,7 +963,6 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(False)
     window.logging_var = FakeValue(True)
     window.pause_media_var = FakeValue(False)
@@ -960,7 +986,6 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
         ("device", "cpu"),
         ("microphone", None),
         ("language", None),
-        ("enable_notifications", True),
         ("show_recording_overlay", False),
         ("enable_logging", True),
         ("start_with_windows", True),
@@ -1020,7 +1045,6 @@ def test_save_rejects_invalid_hotkey_without_persisting_changes(monkeypatch):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
@@ -1069,7 +1093,6 @@ def test_save_rejects_non_numeric_setting_and_restores_persisted_value(monkeypat
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
@@ -1150,7 +1173,6 @@ def test_save_rejects_non_finite_numeric_setting(monkeypatch):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
@@ -1206,7 +1228,6 @@ def test_save_rejects_blank_ollama_settings_when_cleanup_enabled(
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
@@ -1323,7 +1344,6 @@ def test_save_accepts_supported_or_auto_detect_language(monkeypatch, language):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue(language)
-    window.notify_var = FakeValue(True)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)

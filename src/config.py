@@ -9,6 +9,7 @@ import os
 import shutil
 import threading
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -34,7 +35,6 @@ DEFAULT_CONFIG = {
     "max_recording_duration": 300,
     "enable_logging": False,
     "enable_statistics": True,
-    "enable_notifications": False,
     "show_recording_overlay": True,
     "start_with_windows": True,
     "pause_media_while_recording": True,
@@ -54,7 +54,6 @@ DEFAULT_CONFIG = {
 _BOOLEAN_KEYS = {
     "enable_statistics",
     "enable_logging",
-    "enable_notifications",
     "show_recording_overlay",
     "start_with_windows",
     "pause_media_while_recording",
@@ -118,6 +117,99 @@ def _valid_config_value(key: str, value: Any, *, ollama_enabled: bool) -> bool:
 _config_instance = None
 
 
+def _setting_label(key: str) -> str:
+    """Return the label Settings shows for a config key."""
+    from .settings_schema import SETTINGS_BY_KEY
+
+    setting = SETTINGS_BY_KEY.get(key)
+    label = setting.label if setting else key.replace("_", " ").capitalize()
+    label = label.removeprefix("Enable ")
+    return label[0].upper() + label[1:]
+
+
+def _format_setting_value(key: str, value: Any) -> str:
+    """Format a valid setting value the way a person would read it."""
+    if type(value) is bool:
+        return "on" if value else "off"
+    if value is None:
+        return "not set"
+    if isinstance(value, list):
+        return ", ".join(value) or "none"
+    if key == "sample_rate":
+        return f"{value:,} Hz"
+    if key.endswith("_ms"):
+        return f"{value} ms"
+    if key in {"max_recording_duration", "ollama_timeout_seconds"}:
+        return f"{value} seconds"
+    return str(value)
+
+
+def _format_saved_value(value: Any) -> str:
+    """Show a rejected saved value briefly, whatever its type."""
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    return text if len(text) <= 40 else f"{text[:39]}…"
+
+
+@dataclass(frozen=True)
+class SettingRepair:
+    """One setting murmur replaced at startup."""
+
+    label: str
+    saved: str
+    now: str
+    reason: str = "was invalid"
+
+
+@dataclass
+class StartupNotice:
+    """What murmur changed in the saved settings at startup, for the Settings banner."""
+
+    repairs: list[SettingRepair] = field(default_factory=list)
+    backup_name: str | None = None
+    restored_defaults: bool = False
+
+    @property
+    def title(self) -> str:
+        if self.restored_defaults:
+            return "Settings restored to defaults"
+        if len(self.repairs) == 1:
+            return f"{self.repairs[0].label} reset"
+        return f"{len(self.repairs)} settings repaired"
+
+    @property
+    def summary(self) -> str:
+        if self.restored_defaults:
+            return "The saved settings file couldn't be read."
+        if len(self.repairs) == 1:
+            repair = self.repairs[0]
+            return f"'{repair.saved}' {repair.reason}, now {repair.now}"
+        labels = [repair.label for repair in self.repairs]
+        if len(labels) > 3:
+            return ", ".join(labels[:3]) + f" and {len(labels) - 3} more"
+        return ", ".join(labels)
+
+    @property
+    def has_details(self) -> bool:
+        """Details add something only for several repairs or a backup file."""
+        return (
+            self.restored_defaults
+            or len(self.repairs) > 1
+            or self.backup_name is not None
+        )
+
+    def describe(self) -> str:
+        """Plain-text version for the console."""
+        lines = [f"{self.title}: {self.summary}."]
+        lines += [
+            f"{repair.label}: '{repair.saved}' {repair.reason}, now {repair.now}."
+            for repair in self.repairs
+            if len(self.repairs) > 1
+        ]
+        if self.backup_name:
+            lines.append(f"Original file backed up as {self.backup_name}.")
+        return "\n".join(lines)
+
+
 class ConfigError(RuntimeError):
     """Raised when murmur cannot read or write its config safely."""
 
@@ -145,7 +237,7 @@ class Config:
         self.config_file = self.config_dir / "config.json"
         self._lock = threading.RLock()
         self._config: dict[str, Any] = {}
-        self._startup_notice: str | None = None
+        self._startup_notice: StartupNotice | None = None
         self._load()
 
     def _make_corrupt_backup_path(self) -> Path:
@@ -167,9 +259,8 @@ class Config:
 
         self._config = DEFAULT_CONFIG.copy()
         self._save_config(self._config)
-        self._startup_notice = (
-            "The saved configuration could not be read, so settings were restored "
-            "to their defaults. Your original file was backed up."
+        self._startup_notice = StartupNotice(
+            backup_name=backup_file.name, restored_defaults=True
         )
 
     def _save_config(self, config_data: dict[str, Any]) -> None:
@@ -239,35 +330,19 @@ class Config:
             if "enable_statistics" in invalid_keys:
                 self._config["enable_statistics"] = False
             self._save_config(self._config)
-            self._startup_notice = self._describe_repaired_settings(invalid_keys)
+            self._startup_notice = StartupNotice(
+                repairs=[
+                    SettingRepair(
+                        label=_setting_label(key),
+                        saved=_format_saved_value(persisted[key]),
+                        now=_format_setting_value(key, self._config[key]),
+                    )
+                    for key in sorted(invalid_keys)
+                ],
+                backup_name=backup_file.name,
+            )
             return
         self._config.update(persisted)
-
-    def _describe_repaired_settings(self, invalid_keys: list[str]) -> str:
-        """Describe safe replacement values using the labels shown in Settings."""
-        from .settings_schema import SETTINGS_BY_KEY
-
-        changes = []
-        for key in sorted(invalid_keys):
-            setting = SETTINGS_BY_KEY.get(key)
-            label = setting.label if setting else key.replace("_", " ").capitalize()
-            label = label.removeprefix("Enable ")
-            label = label[0].upper() + label[1:]
-            value = self._config[key]
-            if type(value) is bool:
-                value = "on" if value else "off"
-            elif value is None:
-                value = "not set"
-            elif isinstance(value, list):
-                value = ", ".join(value) or "none"
-            elif key == "sample_rate":
-                value = f"{value:,} Hz"
-            elif key.endswith("_ms"):
-                value = f"{value} ms"
-            elif key in {"max_recording_duration", "ollama_timeout_seconds"}:
-                value = f"{value} seconds"
-            changes.append(f"{label}: {value}")
-        return "; ".join(changes) + (".\nOther settings kept. Original file backed up.")
 
     def _save(self):
         """Save configuration to file."""
@@ -296,14 +371,24 @@ class Config:
         with self._lock:
             return self._config.copy()
 
-    def consume_startup_notice(self) -> str | None:
+    def consume_startup_notice(self) -> StartupNotice | None:
         """Return and clear any startup notice generated during config load."""
         with self._lock:
             notice = self._startup_notice
             self._startup_notice = None
             return notice
 
-    def get_startup_notice(self) -> str | None:
+    def add_setting_repair(
+        self, key: str, saved: str, now: str, reason: str = "was invalid"
+    ) -> None:
+        """Add a repair made after load, such as a hotkey reset, to the banner."""
+        repair = SettingRepair(_setting_label(key), saved, now, reason)
+        with self._lock:
+            if self._startup_notice is None:
+                self._startup_notice = StartupNotice()
+            self._startup_notice.repairs.append(repair)
+
+    def get_startup_notice(self) -> StartupNotice | None:
         """Keep a recovery notice available for Settings until it is dismissed."""
         with self._lock:
             return self._startup_notice
@@ -352,11 +437,6 @@ class Config:
     def vad_silence_duration_ms(self) -> int:
         """Get the silence duration required to close a VAD segment."""
         return self.get("vad_silence_duration_ms", 400)
-
-    @property
-    def enable_notifications(self) -> bool:
-        """Get the notifications setting."""
-        return self.get("enable_notifications", False)
 
     @property
     def show_recording_overlay(self) -> bool:

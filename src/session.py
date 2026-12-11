@@ -40,6 +40,8 @@ class Session:
         self.capture_error = False
         self.live_degraded_reason: str | None = None
         self.limit_stop_started = False
+        # Set when the duration cap, not the user, stopped capture.
+        self.limit_stop_seconds: float | None = None
         # Source app id of the media this attempt paused, if any.
         self.paused_media_source: str | None = None
 

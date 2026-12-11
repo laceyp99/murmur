@@ -280,13 +280,14 @@ The overlay is drawn on the same persistent CustomTkinter UI thread as the
 settings window, and `MurmurApp` only queues requests to it. Any overlay failure
 is contained there and logged once without content, so capture, fallback,
 cleanup, and clipboard output continue unchanged. Optional media pause/resume
-warnings stay in the tray status and console rather than the overlay.
+warnings stay in the console rather than the overlay. If the UI thread itself
+cannot start, the tray menu status reads `Settings unavailable`.
 
-After input overflow, enabled Windows notifications show `Some audio was lost.
-Check the copied text.` instead of the ordinary copied message.
-Overlay and toast settings still apply independently. If both are disabled,
-only the content-safe console warning remains. Failure and cancellation
-feedback takes precedence over the incomplete-copy warning.
+A successful copy shows a green check. When the copy has a caveat, the pill names
+the most important one: a microphone that disconnected mid-recording, then the
+recording-length limit, then input overflow, then a failed or unavailable Ollama
+cleanup. With the overlay disabled, only content-safe console warnings remain.
+Failure and cancellation feedback takes precedence over these copied caveats.
 
 ### Cancellation
 

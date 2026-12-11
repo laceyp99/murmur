@@ -45,8 +45,8 @@ are taking too long to close.
   cleanup. Turn on **Preload Ollama model** so model loading happens during
   recording rather than inside this limit. Connecting during dictation is
   capped at 5 seconds regardless.
-- After a failed connection, murmur skips Ollama for 30 seconds and the toast
-  reads "Copied to clipboard without Ollama cleanup."
+- After a failed connection, murmur skips Ollama for 30 seconds and the overlay
+  reads "Copied without cleanup."
 - murmur falls back to the locally cleaned transcript when Ollama is unavailable.
 
 ### Slow transcription
