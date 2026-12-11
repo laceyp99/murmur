@@ -973,6 +973,11 @@ class SettingsWindow:
             return
         dialog = ctk.CTkToplevel(self.root)
         dialog.title(_APP_DISPLAY_NAME)
+        icon_path = get_app_icon_path()
+        if icon_path is not None:
+            # An explicit icon stops CTkToplevel from swapping in its default one.
+            with contextlib.suppress(tk.TclError):
+                dialog.iconbitmap(str(icon_path))
         dialog.resizable(False, False)
         dialog.transient(self.root)
         dialog.grid_columnconfigure(0, weight=1)
