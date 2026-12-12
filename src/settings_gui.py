@@ -777,7 +777,6 @@ class SettingsWindow:
             {
                 "hotkey": self.hotkey_var,
                 "model": self.model_var,
-                "device": self.device_var,
                 "language": self.lang_var,
                 "show_recording_overlay": self.overlay_var,
                 "enable_logging": self.logging_var,
@@ -823,13 +822,7 @@ class SettingsWindow:
             self.model_var,
             ["tiny", "base", "small", "medium", "large"],
         )
-        self._add_select_row(
-            transcription,
-            1,
-            "Device",
-            self.device_var,
-            ["cuda", "cpu"],
-        )
+        self._add_device_row(transcription, 1)
         self._add_text_row(
             transcription,
             2,
@@ -1089,12 +1082,28 @@ class SettingsWindow:
                 wraplength=520,
             ).grid(row=1, column=1, sticky="ew", padx=(16, 0), pady=(4, 0))
 
+    def _add_device_row(self, parent, row):
+        import torch
+
+        # Only editable devices participate in Reset This Tab.
+        cuda_build = torch.backends.cuda.is_built()
+        if cuda_build:
+            self.setting_vars["device"] = self.device_var
+        self._add_select_row(
+            parent,
+            row,
+            "Device",
+            self.device_var if cuda_build else None,
+            list(SETTINGS_BY_KEY["device"].choices) if cuda_build else ["cpu"],
+        )
+
     def _add_select_row(self, parent, row, label, variable, values):
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
         frame.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(frame, text=label, anchor="w").grid(row=0, column=0, sticky="w")
-        ctk.CTkOptionMenu(frame, variable=variable, values=values).grid(
+        state = "disabled" if variable is None else "normal"
+        ctk.CTkOptionMenu(frame, variable=variable, values=values, state=state).grid(
             row=0, column=1, sticky="ew", padx=(16, 0)
         )
 

@@ -199,8 +199,8 @@ powershell -ExecutionPolicy Bypass -File .\build_windows.ps1 -SkipInstall
 
 ### Local GPU build
 
-Releases ship CPU-only Torch, so Whisper ignores the `cuda` device setting in
-an installed copy. To run Whisper on an NVIDIA GPU before GPU releases exist,
+Releases ship CPU-only Torch, so Settings shows **Device** locked to `cpu`.
+To run Whisper on an NVIDIA GPU before GPU releases exist,
 build and install a CUDA package locally:
 
 ```powershell
