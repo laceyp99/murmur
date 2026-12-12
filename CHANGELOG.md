@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-11
+
+### Fixed
+
+- CPU-only builds now show a disabled `cpu` selector under **Settings > Transcription > Device** and hide the unavailable `cuda` option.
+
 ## [0.2.9] - 2026-12-11
 
 ### Removed

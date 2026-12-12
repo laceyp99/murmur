@@ -9,6 +9,27 @@ from src import settings_gui as settings_module
 from src.config import DEFAULT_CONFIG, ConfigError, SettingRepair, StartupNotice
 
 
+@pytest.mark.parametrize("cuda_build", [False, True])
+def test_device_menu_matches_torch_build(monkeypatch, cuda_build):
+    import torch
+
+    monkeypatch.setattr(torch.backends.cuda, "is_built", lambda: cuda_build)
+    monkeypatch.setattr(settings_module.ctk, "CTkFrame", Mock())
+    monkeypatch.setattr(settings_module.ctk, "CTkLabel", Mock())
+    menu = Mock()
+    monkeypatch.setattr(settings_module.ctk, "CTkOptionMenu", menu)
+    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
+    window.device_var = FakeValue("cuda")
+
+    window._add_device_row(None, 1)
+
+    options = menu.call_args.kwargs
+    assert options["values"] == (["cuda", "cpu"] if cuda_build else ["cpu"])
+    assert options["state"] == ("normal" if cuda_build else "disabled")
+    assert options["variable"] is (window.device_var if cuda_build else None)
+    assert window.device_var.get() == "cuda"
+
+
 def test_overlay_cancel_dispatch_uses_latest_callback_and_session(monkeypatch):
     calls = []
     threads = []
