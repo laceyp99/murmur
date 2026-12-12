@@ -172,7 +172,7 @@ def test_baseline_messages_match_evaluated_prompt_artifact_exactly():
     serialized = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
 
     assert hashlib.sha256(serialized.encode()).hexdigest() == (
-        "a5a0cd393ba5c0837d9cfb4cbcc727606e07fd7e08e2761e12fc4afdb61b8d8d"
+        "c059ca4ccb772a5367e04ff1816dd797aaa64fc8b3db35c58895bfa736e5a95a"
     )
 
 
@@ -528,7 +528,7 @@ def test_cleanup_prompt_changes_require_cleanup_version_bump():
     prompt_hash = hashlib.sha256(
         json.dumps([DEFAULT_SYSTEM_PROMPT, FEW_SHOT_MESSAGES]).encode("utf-8")
     ).hexdigest()[:12]
-    assert (CLEANUP_VERSION, prompt_hash) == ("v2", "009339ad93f5")
+    assert (CLEANUP_VERSION, prompt_hash) == ("v3", "bff965774328")
 
 
 def test_llm_post_processor_renders_vocab_under_header_in_system_message():

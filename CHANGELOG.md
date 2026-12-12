@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-12
+
+### Fixed
+
+- Ollama cleanup now has examples for keeping text on both sides of a stray “Bye!” and preserving requests for help drafting a reply.
+
 ## [0.2.10] - 2026-12-11
 
 ### Fixed

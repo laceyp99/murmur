@@ -78,6 +78,22 @@ FEW_SHOT_MESSAGES = [
     },
     {
         "role": "user",
+        "content": "I can cover the Tuesday session Bye! I might need to leave a little early so can someone take the last ten minutes",
+    },
+    {
+        "role": "assistant",
+        "content": "I can cover the Tuesday session, but I might need to leave a little early. Can someone take the last ten minutes?",
+    },
+    {
+        "role": "user",
+        "content": "Can you help me reply to this message from a parent she's asking if class is still on Thursday I think it is but I want to double check the calendar first",
+    },
+    {
+        "role": "assistant",
+        "content": "Can you help me reply to this message from a parent? She's asking if class is still on Thursday. I think it is, but I want to double-check the calendar first.",
+    },
+    {
+        "role": "user",
         "content": "The report is ready. Please review it tomorrow.",
     },
     {
@@ -90,7 +106,7 @@ FEW_SHOT_MESSAGES = [
 # and traced back to the code that produced them. Bump it whenever cleanup
 # behavior changes: prompt, few-shot examples, output normalization, or the
 # acceptance gate. A test pins a hash of the prompt and examples to this label.
-CLEANUP_VERSION = "v2"
+CLEANUP_VERSION = "v3"
 
 CONTEXT_SIZE = 4096
 CONTEXT_HEADROOM = 0.10
