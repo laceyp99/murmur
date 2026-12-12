@@ -68,7 +68,7 @@ that defaults to 16,000 Hz and is not exposed in the window. See
 change it.
 
 On CPU-only builds, **Transcription > Device** shows only `cpu` and is disabled.
-Saving other settings preserves any saved `cuda` preference for a CUDA build.
+Resetting the tab or saving other settings preserves the saved device preference.
 
 **Microphone** offers System default and the available input devices. Refresh
 reinitializes the audio backend and updates the list after plugging in a device.

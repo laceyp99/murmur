@@ -777,7 +777,6 @@ class SettingsWindow:
             {
                 "hotkey": self.hotkey_var,
                 "model": self.model_var,
-                "device": self.device_var,
                 "language": self.lang_var,
                 "show_recording_overlay": self.overlay_var,
                 "enable_logging": self.logging_var,
@@ -1086,8 +1085,10 @@ class SettingsWindow:
     def _add_device_row(self, parent, row):
         import torch
 
-        # Keep the saved preference separate from the fixed CPU display.
+        # Only editable devices participate in Reset This Tab.
         cuda_build = torch.backends.cuda.is_built()
+        if cuda_build:
+            self.setting_vars["device"] = self.device_var
         self._add_select_row(
             parent,
             row,
