@@ -19,6 +19,7 @@ from . import diagnostics
 from .audio import AudioData
 from .cancellation import check_cancelled
 from .config import Config, get_config
+from .inference_thread import InferenceThread
 from .llm_postprocess import CleanupStatus, LLMPostProcessor, OllamaClient
 from .observations import emit_observation, failure_category
 from .user_vocab import load_user_vocab
@@ -118,6 +119,7 @@ class Transcriber:
         self._model: whisper.Whisper | None = model
         self._model_name = model_name if model is not None else None
         self._device: str = device or self._get_device()
+        self._inference = InferenceThread()
         self._llm_post_processor = llm_post_processor
         # Startup warmup and finalization can both build the processor.
         self._llm_post_processor_lock = Lock()
@@ -363,11 +365,13 @@ class Transcriber:
 
         started = time.perf_counter()
         try:
-            result = model.transcribe(
-                prepared_audio,
-                language=self.config.language,
-                fp16=(self._device == "cuda"),
-                task="transcribe",
+            result = self._inference.run(
+                lambda: model.transcribe(
+                    prepared_audio,
+                    language=self.config.language,
+                    fp16=(self._device == "cuda"),
+                    task="transcribe",
+                )
             )
         except Exception:
             emit_observation(

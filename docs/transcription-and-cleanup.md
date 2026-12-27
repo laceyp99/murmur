@@ -17,7 +17,7 @@ flowchart TB
     Model --> Transcriber["Transcriber"]
 
     Segment["Audio segment"] --> Prepare["_prepare_audio<br/>float32 mono normalized"]
-    Prepare --> Whisper["Whisper transcribe<br/>task=transcribe"]
+    Prepare --> Whisper["Whisper transcribe<br/>task=transcribe<br/>on the whisper-inference thread"]
     Whisper --> SegmentCleanup["_post_process_segment_text"]
     SegmentCleanup --> SegmentText["Segment text"]
 ```
@@ -25,6 +25,12 @@ flowchart TB
 The live worker calls `transcribe_segment()`, which returns segment text without
 document-level cleanup. The offline path calls `transcribe_segments()`, which
 transcribes each segment, joins the text, and then calls `finalize_text()`.
+
+Every transcription call, live or offline, runs on one `whisper-inference`
+thread that lasts until murmur exits. PyTorch keeps a set of worker threads for
+each thread that runs the model, so running it on a new thread per recording
+would use more memory after every dictation. The calling thread waits for the
+result and handles errors, cancellation, and statistics as usual.
 
 The configured `device` selects CUDA only when it is requested and available;
 otherwise `Transcriber` uses CPU. Whisper calls are made with `task="transcribe"`
@@ -226,6 +232,7 @@ without valid entries, the header is left out of the prompt.
 | Whisper model loading | [`src/transcription.py`](https://github.com/laceyp99/murmur/blob/main/src/transcription.py) |
 | Segment transcription | [`src/transcription.py`](https://github.com/laceyp99/murmur/blob/main/src/transcription.py) |
 | Live transcription queue | [`src/transcription_live.py`](https://github.com/laceyp99/murmur/blob/main/src/transcription_live.py) |
+| Whisper inference thread | [`src/inference_thread.py`](https://github.com/laceyp99/murmur/blob/main/src/inference_thread.py) |
 | Transcript ordering and metrics | [`src/transcription_live.py`](https://github.com/laceyp99/murmur/blob/main/src/transcription_live.py) |
 | Ollama client wrapper | [`src/llm_postprocess.py`](https://github.com/laceyp99/murmur/blob/main/src/llm_postprocess.py) |
 | LLM prompt and acceptance gate | [`src/llm_postprocess.py`](https://github.com/laceyp99/murmur/blob/main/src/llm_postprocess.py) |
