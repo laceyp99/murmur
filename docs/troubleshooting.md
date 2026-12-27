@@ -61,10 +61,11 @@ are taking too long to close.
   It says if you need to pick an installed model or one that can generate text.
 - Increase `ollama_timeout_seconds` if long dictations come back without
   cleanup. Turn on **Preload Ollama model** so model loading happens during
-  recording rather than inside this limit. Connecting during dictation is
-  capped at 5 seconds regardless.
+  recording rather than inside this limit. Connecting is capped at 5 seconds
+  regardless.
 - After a failed connection, murmur skips Ollama for 30 seconds and the overlay
-  reads "Copied without cleanup."
+  reads "Copied without cleanup." With **Preload Ollama model** on, cleanup
+  returns with the next recording after you start Ollama.
 - murmur falls back to the locally cleaned transcript when Ollama is unavailable.
 
 ### Slow transcription

@@ -290,12 +290,8 @@ class Transcriber:
         if processor is None:
             return False
 
-        client = getattr(processor, "client", None)
-        if client is None or not hasattr(client, "warm"):
-            return False
-
         try:
-            return bool(client.warm())
+            return processor.warm()
         except Exception as exc:
             diagnostics.warning("Ollama model warmup failed.", exception=exc)
             return False

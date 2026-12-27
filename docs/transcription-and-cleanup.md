@@ -80,16 +80,26 @@ memory; it does not download a missing model. If the client cannot be built, the
 request fails, or the response fails the acceptance gate, the local cleanup
 result is returned, and the overlay reads "Copied without cleanup."
 
-During dictation, connecting to Ollama is capped at 5 seconds per address;
+Connecting to Ollama is capped at 5 seconds per address;
 `ollama_timeout_seconds` (5 to 300 seconds, default 15) covers model loading
 and the response. With warmup on, a loaded model usually replies in one or two
 seconds, so the short default caps the wait for a stuck host. A request that
 runs past it keeps the local cleanup result. Raise it if Ollama runs on a CPU
-or long dictations come back without cleanup. Warmup runs in the
-background, so it waits at least 120 seconds to connect and load (Windows
-usually gives up on an unanswered connection after about 21 seconds). A failed
-dictation connection makes later sessions skip Ollama for 30 seconds, recorded
-as `cleanup_unreachable_skip`. A slow response is not remembered.
+or long dictations come back without cleanup. Warmup runs in the background, so
+it waits at least 120 seconds for the model to load.
+
+A failed connection, in warmup or after Stop, makes sessions skip Ollama for 30
+seconds, recorded as `cleanup_unreachable_skip`. So when Ollama is down, the
+warmup at recording start finds out while you speak and Stop does not wait. A
+recording shorter than that failed connection can still wait for its own. As soon
+as a later warmup reaches Ollama, the skip ends and cleanup returns. A slow
+response is not remembered.
+
+`localhost` can mean `127.0.0.1` or `::1`. Ollama listens only on `127.0.0.1` by
+default, while Windows tries `::1` first and takes about 2 seconds to give up.
+For a plain HTTP `localhost` endpoint, murmur tries both at once before each
+request and uses the one that answers. Other hosts, HTTPS, and requests through
+an HTTP proxy connect as configured.
 
 ```mermaid
 stateDiagram-v2
@@ -100,12 +110,14 @@ stateDiagram-v2
     [*] --> Warmup: murmur starts, hotkey ready
     Normal --> Warmup: recording starts
     Warmup --> Normal: model loaded
-    Warmup --> Normal: no answer in about 21 s, warning only
+    Warmup --> Normal: slow or failed model load, warning only
+    Warmup --> Skip: cannot connect
     Normal --> Normal: connects within 5 s, cleaned text
     Normal --> Normal: slow reply times out, local text
     Normal --> Skip: no connection within 5 s, local text
     Skip --> Skip: dictation gets local text instantly
     Skip --> Normal: 30 s pass
+    Skip --> Normal: a later warmup reaches Ollama
 ```
 
 All configured models receive the same request profile: thinking disabled,
