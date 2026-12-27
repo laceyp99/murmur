@@ -8,12 +8,14 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from threading import Event, Lock
-from typing import Protocol
+from typing import Protocol, cast
 
 import numpy as np
 import torch
 import whisper
+from whisper.audio import HOP_LENGTH
 from whisper.audio import SAMPLE_RATE as WHISPER_SAMPLE_RATE
+from whisper.decoding import DecodingOptions
 
 from . import diagnostics
 from .audio import AudioData
@@ -96,6 +98,61 @@ class TranscriptionResult:
 
     final: FinalTranscript
     segments: list[SegmentTranscription]
+
+
+class _EncoderReuse:
+    """Stand in for a Whisper model during one transcribe call.
+
+    Whisper encodes a window once to detect the language and again for every
+    decoding attempt. This keeps the latest encoded window and hands it to the
+    model's own methods, which accept encoded audio in place of a spectrogram.
+    """
+
+    def __init__(self, model: whisper.Whisper, sample_count: int) -> None:
+        self._model = model
+        self._content_frames = sample_count // HOP_LENGTH
+        self._mel: torch.Tensor | None = None
+        self._features: torch.Tensor | None = None
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._model, name)
+
+    def detect_language(self, mel: torch.Tensor) -> object:
+        # Whisper fills the space after the audio with log-mel silence here but
+        # with zeros when decoding. Use the decoding form so the windows match.
+        mel = mel.clone()
+        mel[:, self._content_frames :] = 0
+        return self._model.detect_language(self._encode(mel))
+
+    def decode(self, mel: torch.Tensor, options: DecodingOptions) -> object:
+        return self._model.decode(self._encode(mel), options)
+
+    @torch.no_grad()
+    def _encode(self, mel: torch.Tensor) -> torch.Tensor:
+        if (
+            self._features is None
+            or self._mel is None
+            or not torch.equal(self._mel, mel)
+        ):
+            self._features = self._model.embed_audio(mel.unsqueeze(0))[0]
+            self._mel = mel
+        return self._features
+
+
+def _run_whisper(
+    model: whisper.Whisper, audio: np.ndarray, *, language: str | None, fp16: bool
+) -> dict[str, object]:
+    """Transcribe with one encoder pass per audio window."""
+    if not isinstance(model, whisper.Whisper):
+        # Injected models only promise a transcribe method.
+        return model.transcribe(audio, language=language, fp16=fp16, task="transcribe")
+    return whisper.transcribe(
+        cast("whisper.Whisper", _EncoderReuse(model, len(audio))),
+        audio,
+        language=language,
+        fp16=fp16,
+        task="transcribe",
+    )
 
 
 class Transcriber:
@@ -363,11 +420,11 @@ class Transcriber:
 
         started = time.perf_counter()
         try:
-            result = model.transcribe(
+            result = _run_whisper(
+                model,
                 prepared_audio,
                 language=self.config.language,
                 fp16=(self._device == "cuda"),
-                task="transcribe",
             )
         except Exception:
             emit_observation(
