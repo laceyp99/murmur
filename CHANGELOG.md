@@ -7,6 +7,8 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.20] - 2026-12-26
+
 ### Fixed
 
 - Dictations no longer wait about 2 extra seconds after Stop when Ollama uses the default `localhost` endpoint and listens only on `127.0.0.1`.
