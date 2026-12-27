@@ -53,7 +53,9 @@ flowchart LR
 ```
 
 `TranscriptAccumulator` stores chunks by `segment_id` and returns them in sorted
-order. This makes the output stable even if callback timing changes.
+order. This makes the output stable even if callback timing changes. When segments
+are waiting, the worker can merge several into one chunk that uses the first
+segment's ID.
 
 At stop time, `finalize_segment_texts()` joins the ordered live chunks and applies
 document cleanup. The offline path uses the same cleanup. Joining skips empty

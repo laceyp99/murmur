@@ -579,6 +579,55 @@ def test_transcribe_segment_keeps_high_confidence_no_speech_override():
     assert transcriber.transcribe_segment(audio_data) == "quiet speech"
 
 
+def _whisper_segment(start, end, text, no_speech_prob=0.0, avg_logprob=-0.1):
+    return {
+        "start": start,
+        "end": end,
+        "text": text,
+        "no_speech_prob": no_speech_prob,
+        "avg_logprob": avg_logprob,
+    }
+
+
+def _merge_pair(*whisper_segments):
+    """Merge a quiet 1 s segment with a loud 48 kHz one, spanning 0-1 and 1.3-2.3 s."""
+    model = FakeModel([{"text": "", "segments": list(whisper_segments)}])
+    transcriber = Transcriber(config=FakeConfig(), model=model, device="cpu")
+    text = transcriber.transcribe_merged(
+        [
+            AudioData(np.full(16000, 0.01, dtype=np.float32), 16000, 1.0),
+            AudioData(np.full(48000, 0.8, dtype=np.float32), 48000, 1.0),
+        ]
+    )
+    return text, model.calls[0]["audio"]
+
+
+def test_transcribe_merged_levels_and_separates_segments():
+    text, audio = _merge_pair(
+        _whisper_segment(0.0, 1.0, " First."), _whisper_segment(1.3, 2.3, " Second.")
+    )
+
+    assert text == "First. Second."
+    assert audio.size == round(2.3 * 16000)
+    np.testing.assert_allclose(audio[:16000], 1.0)
+    assert not audio[16000:-16000].any()
+    np.testing.assert_allclose(audio[-16000:], 1.0, atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        [],
+        [_whisper_segment(1.3, 2.3, " Second.", no_speech_prob=0.9, avg_logprob=-0.7)],
+    ],
+    ids=["skipped", "filtered"],
+)
+def test_transcribe_merged_rejects_result_that_misses_a_segment(tail):
+    text, _ = _merge_pair(_whisper_segment(0.0, 1.0, " First."), *tail)
+
+    assert text is None
+
+
 def test_transcribe_segment_preserves_top_level_text_when_metadata_is_missing():
     fake_model = FakeModel(
         [
