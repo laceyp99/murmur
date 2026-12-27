@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.20] - 2026-12-26
+
+### Changed
+
+- Transcription is faster when **Language** is blank, because Murmur no longer processes each piece of audio twice to detect the language. You can still switch languages during a dictation.
+
 ## [0.2.19] - 2026-12-25
 
 ### Added

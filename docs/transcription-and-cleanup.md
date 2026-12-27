@@ -17,7 +17,7 @@ flowchart TB
     Model --> Transcriber["Transcriber"]
 
     Segment["Audio segment"] --> Prepare["_prepare_audio<br/>float32 mono normalized"]
-    Prepare --> Whisper["Whisper transcribe<br/>task=transcribe"]
+    Prepare --> Whisper["Whisper transcribe<br/>one encoder pass per window<br/>task=transcribe"]
     Whisper --> SegmentCleanup["_post_process_segment_text"]
     SegmentCleanup --> SegmentText["Segment text"]
 ```
@@ -29,7 +29,12 @@ transcribes each segment, joins the text, and then calls `finalize_text()`.
 The configured `device` selects CUDA only when it is requested and available;
 otherwise `Transcriber` uses CPU. Whisper calls are made with `task="transcribe"`
 and the configured language (or automatic detection when language is empty or
-`null`). Before text is accepted, Whisper result segments with both metadata
+`null`). Whisper's encoder runs once per audio window of up to 30 seconds.
+Automatic detection and decoding retries share that result, which is dropped when
+the segment finishes. The language is still detected for every segment, so you can
+switch languages during a dictation.
+
+Before text is accepted, Whisper result segments with both metadata
 fields are filtered when `no_speech_prob > 0.4` and `avg_logprob <= -0.6`.
 Segments with missing filter metadata are retained.
 

@@ -6,6 +6,9 @@ import pytest
 pytest.importorskip("torch")
 pytest.importorskip("whisper")
 
+import torch
+import whisper
+
 from src.audio import AudioData
 from src.cancellation import TranscriptionCancelledError
 from src.config import DEFAULT_OLLAMA_MODEL_NAME, DEFAULT_OLLAMA_TIMEOUT_SECONDS
@@ -799,3 +802,94 @@ def test_get_llm_post_processor_loads_user_vocab(monkeypatch):
     }
     assert captured["user_vocab"] == ["Organization: Blue Ridge Data (brew ridge)."]
     assert captured["speaker_names"] == ("Pat",)
+
+
+def _tiny_whisper(n_vocab=51865):
+    """Build a real but untrained Whisper model small enough for unit tests."""
+    torch.manual_seed(0)
+    dims = whisper.model.ModelDimensions(
+        n_mels=80,
+        n_audio_ctx=1500,
+        n_audio_state=8,
+        n_audio_head=1,
+        n_audio_layer=1,
+        n_vocab=n_vocab,
+        n_text_ctx=16,
+        n_text_state=8,
+        n_text_head=1,
+        n_text_layer=1,
+    )
+    model = whisper.Whisper(dims).eval()
+    torch.nn.init.normal_(model.decoder.positional_embedding)
+    return model
+
+
+def _record_encoder_windows(model):
+    windows = []
+    model.encoder.register_forward_pre_hook(
+        lambda _module, args: windows.append(args[0].clone())
+    )
+    return windows
+
+
+@pytest.mark.parametrize("language", [None, "en"])
+@pytest.mark.parametrize("n_vocab", [51865, 51864], ids=["multilingual", "english"])
+@pytest.mark.parametrize("seconds", [1, 40])
+def test_each_audio_window_is_encoded_once(language, n_vocab, seconds):
+    model = _tiny_whisper(n_vocab)
+    config = FakeConfig()
+    config.language = language
+    transcriber = Transcriber(config=config, model=model, device="cpu")
+    decodes = []
+    original_decode = model.decode
+    model.decode = lambda *args: decodes.append(1) or original_decode(*args)
+    windows = _record_encoder_windows(model)
+    noise = np.random.default_rng(0).standard_normal(seconds * 16000)
+
+    transcriber.transcribe_segment(AudioData(noise, 16000, seconds))
+
+    # An untrained model scores badly, so every window goes through the retries.
+    assert len(windows) >= (2 if seconds > 30 else 1)
+    assert len(decodes) == 6 * len(windows)
+
+
+def test_encoder_reuse_matches_stock_whisper_output():
+    model = _tiny_whisper()
+    transcriber = Transcriber(config=FakeConfig(), model=model, device="cpu")
+    audio = np.random.default_rng(1).standard_normal(16000).astype(np.float32)
+    results = []
+    transcriber._extract_accepted_whisper_text = lambda r: results.append(r) or ""
+
+    torch.manual_seed(5)
+    transcriber.transcribe_segment(AudioData(audio, 16000, 1))
+    torch.manual_seed(5)
+    expected = model.transcribe(
+        transcriber._prepare_audio(audio, 16000),
+        language=results[0]["language"],
+        fp16=False,
+    )
+
+    assert results == [expected]
+
+
+def test_failed_language_detection_raises_and_next_segment_recovers():
+    model = _tiny_whisper()
+    transcriber = Transcriber(config=FakeConfig(), model=model, device="cpu")
+    original_detect = model.detect_language
+    error = RuntimeError("detection failed")
+
+    def fail(_mel):
+        raise error
+
+    segment = AudioData(np.random.default_rng(2).standard_normal(16000), 16000, 1)
+    model.detect_language = fail
+    events = []
+    with observe_transcription(events.append), pytest.raises(RuntimeError) as raised:
+        transcriber.transcribe_segment(segment)
+    assert raised.value is error
+    assert events[0]["code"] == "whisper_failed"
+
+    model.detect_language = original_detect
+    with observe_transcription(events.append):
+        transcriber.transcribe_segment(segment)
+    assert events[-1]["code"] == "whisper_completed"
