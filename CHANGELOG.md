@@ -7,6 +7,13 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.20] - 2026-12-26
+
+### Fixed
+
+- Dictations no longer wait about 2 extra seconds after Stop when Ollama uses the default `localhost` endpoint and listens only on `127.0.0.1`.
+- When Ollama is not running, Murmur notices while you speak and copies your text without the connection wait after Stop. A very short recording can still wait. With **Preload Ollama model** on, cleanup returns with the next recording after you start Ollama.
+
 ## [0.2.19] - 2026-12-25
 
 ### Added

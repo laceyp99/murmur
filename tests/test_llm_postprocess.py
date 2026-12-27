@@ -1,6 +1,10 @@
 import hashlib
 import json
+import socket
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from math import ceil
+from threading import Thread
 from types import SimpleNamespace
 
 import pytest
@@ -148,6 +152,115 @@ def test_slow_response_is_not_remembered_as_unreachable():
     assert processor.process("Text.").status == "failed"
     assert processor.process("Text.").status == "success"
     assert client.calls == 2
+
+
+class WarmableClient(ScriptedClient):
+    """Reach Ollama or fail during warmup, as scripted by `warm_error`."""
+
+    warm_error: Exception | None = None
+    fail_after_reaching = False
+
+    def warm(self, on_reachable):
+        if self.warm_error is not None and not self.fail_after_reaching:
+            raise self.warm_error
+        on_reachable()
+        if self.warm_error is not None:
+            raise self.warm_error
+        return True
+
+
+def test_failed_warmup_connection_skips_cleanup_until_warmup_reaches_ollama():
+    client = WarmableClient("Cleaned.")
+    processor = LLMPostProcessor(client)
+
+    client.warm_error = ConnectionError("refused")
+    with pytest.raises(ConnectionError):
+        processor.warm()
+    skipped = processor.process("Text.")
+    assert (skipped.status, skipped.text, client.calls) == ("failed", "Text.", 0)
+
+    # Ollama answers but the model is still loading: cleanup is worth trying.
+    client.warm_error = ReadTimeout("slow load")
+    client.fail_after_reaching = True
+    with pytest.raises(ReadTimeout):
+        processor.warm()
+    assert processor.process("Text.").status == "success"
+
+
+def test_slow_warmup_does_not_skip_cleanup():
+    client = WarmableClient("Cleaned.")
+    client.warm_error = ReadTimeout("slow")
+    processor = LLMPostProcessor(client)
+
+    with pytest.raises(ReadTimeout):
+        processor.warm()
+    assert processor.process("Text.").status == "success"
+
+
+@pytest.fixture
+def ollama_server(request):
+    """Serve an empty model list on one loopback address, recording Host headers."""
+    address = request.param
+    hosts: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hosts.append(self.headers["Host"])
+            body = b'{"models": []}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in address else socket.AF_INET
+
+    try:
+        server = Server((address, 0), Handler)
+    except OSError:
+        pytest.skip(f"{address} is not available")
+    Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_port, hosts
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("ollama_server", ["127.0.0.1", "::1"], indirect=True)
+def test_localhost_reaches_the_only_listening_loopback_address_quickly(
+    ollama_server, monkeypatch
+):
+    monkeypatch.setattr(llm_postprocess, "getproxies", dict)
+    port, hosts = ollama_server
+    client = OllamaClient(f"http://localhost:{port}", MODEL_NAME)
+
+    started = time.perf_counter()
+    assert client.is_model_available() is False
+    # Waiting for the silent address to be refused takes about 2 s on Windows.
+    assert time.perf_counter() - started < 1.5
+    assert hosts == [f"localhost:{port}"]
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "proxies"),
+    [
+        ("https://localhost:11434", {}),
+        ("http://192.0.2.1:11434", {}),
+        ("http://localhost:11434", {"http": "http://proxy:8080"}),
+    ],
+    ids=["https", "remote", "proxy"],
+)
+def test_other_endpoints_keep_their_host(endpoint, proxies, monkeypatch):
+    monkeypatch.setattr(llm_postprocess, "getproxies", lambda: proxies)
+    http_client = OllamaClient(endpoint, MODEL_NAME)._client._client
+    request = http_client.build_request("GET", "/api/tags")
+
+    for hook in http_client.event_hooks["request"]:
+        hook(request)
+
+    assert str(request.url) == f"{endpoint}/api/tags"
 
 
 def test_cleanup_observer_failure_preserves_accepted_output():
@@ -371,7 +484,7 @@ def test_ollama_client_uses_short_connect_timeout_and_configured_read_timeout():
     assert timeout.read == 10.0
     # A cold model load in the background must outlive a short dictation limit.
     warmup_timeout = client._warmup_client._client.timeout
-    assert warmup_timeout.connect == OLLAMA_WARMUP_TIMEOUT_SECONDS
+    assert warmup_timeout.connect == OLLAMA_CONNECT_TIMEOUT_SECONDS
     assert warmup_timeout.read == OLLAMA_WARMUP_TIMEOUT_SECONDS
 
 

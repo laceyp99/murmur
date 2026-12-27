@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from math import ceil
 from typing import Any, Literal
+from urllib.request import getproxies
 
 from . import diagnostics
 from .observations import emit_observation, failure_category
@@ -19,14 +21,15 @@ try:
 except ImportError:  # pragma: no cover - exercised indirectly via runtime error path
     OllamaPackageClient = None
 
-# Dictation fails fast on an unreachable host; the configured timeout covers
-# model load and reads.
+# Fail fast on an unreachable host; the configured timeout covers model load and
+# reads.
 OLLAMA_CONNECT_TIMEOUT_SECONDS = 5.0
 # Background warmup may outlast a short dictation timeout, since a cold model
 # load can take longer than generating a reply.
 OLLAMA_WARMUP_TIMEOUT_SECONDS = 120.0
-# After a failed connection, later sessions skip cleanup this long instead of
-# each waiting on a host that is down. Slow responses are not remembered.
+# After a failed connection in warmup or cleanup, sessions skip cleanup this long
+# instead of each waiting on a host that is down. Reaching Ollama during warmup
+# ends the skip early. Slow responses are not remembered.
 OLLAMA_UNREACHABLE_RETRY_SECONDS = 30.0
 
 
@@ -215,6 +218,33 @@ def strip_invented_greeting(
     return output
 
 
+async def _first_reachable_address(host: str, port: int) -> str:
+    """Connect to every address of `host` at once and return the first to answer."""
+    async with asyncio.timeout(OLLAMA_CONNECT_TIMEOUT_SECONDS):
+        _, writer = await asyncio.open_connection(host, port, happy_eyeballs_delay=0)
+    address = writer.get_extra_info("peername")[0]
+    writer.close()
+    return address
+
+
+def _resolve_localhost(request: httpx.Request) -> None:
+    """Point a plain HTTP localhost request at the loopback address in use.
+
+    Windows lists ::1 first and takes about 2 seconds to give up on it, but
+    Ollama listens only on 127.0.0.1 by default. The Host header is already set,
+    so the server still sees localhost. HTTPS is left alone because its
+    certificate is checked against the URL host.
+    """
+    url = request.url
+    if url.scheme != "http" or url.host != "localhost":
+        return
+    try:
+        address = asyncio.run(_first_reachable_address(url.host, url.port or 80))
+    except OSError as exc:
+        raise httpx.ConnectError(str(exc), request=request) from exc
+    request.url = url.copy_with(host=address)
+
+
 class OllamaClient:
     """Thin wrapper around the Ollama Python client."""
 
@@ -228,24 +258,24 @@ class OllamaClient:
         self.endpoint = endpoint
         self.model_name = model_name
         self.timeout = timeout
-        self._client = client or self._build_client(
-            timeout, OLLAMA_CONNECT_TIMEOUT_SECONDS
-        )
-        # Warmup runs in the background, so it can wait longer for the host.
-        warmup_timeout = max(timeout, OLLAMA_WARMUP_TIMEOUT_SECONDS)
+        self._client = client or self._build_client(timeout)
         self._warmup_client = client or self._build_client(
-            warmup_timeout, warmup_timeout
+            max(timeout, OLLAMA_WARMUP_TIMEOUT_SECONDS)
         )
 
-    def _build_client(self, timeout: float, connect_timeout: float) -> Any:
+    def _build_client(self, timeout: float) -> Any:
         if OllamaPackageClient is None:
             raise RuntimeError(
                 "The 'ollama' package is not installed. Install dependencies before enabling Ollama post-processing."
             )
 
+        # A proxy makes the connection itself, and its bypass rules match on the
+        # original host name, so leave those requests unchanged.
+        proxied = not getproxies().keys().isdisjoint({"http", "all"})
         return OllamaPackageClient(
             host=self.endpoint,
-            timeout=httpx.Timeout(timeout, connect=connect_timeout),
+            timeout=httpx.Timeout(timeout, connect=OLLAMA_CONNECT_TIMEOUT_SECONDS),
+            event_hooks={"request": [] if proxied else [_resolve_localhost]},
         )
 
     def generate(
@@ -332,9 +362,19 @@ class OllamaClient:
             models[name] = not capabilities or "completion" in capabilities
         return models
 
-    def warm(self, keep_alive: str = "10m") -> bool:
-        """Load an already-installed model into memory without downloading it."""
-        if not self._has_model(self._warmup_client):
+    def warm(
+        self,
+        keep_alive: str = "10m",
+        on_reachable: Callable[[], None] | None = None,
+    ) -> bool:
+        """Load an already-installed model into memory without downloading it.
+
+        `on_reachable` runs once Ollama answers, before the slower model load.
+        """
+        installed = self._has_model(self._warmup_client)
+        if on_reachable is not None:
+            on_reachable()
+        if not installed:
             diagnostics.warning(
                 "Ollama model is not installed locally. Skipping warmup."
             )
@@ -471,6 +511,21 @@ class LLMPostProcessor:
         # time.monotonic() deadline set by the last connection failure.
         self._unreachable_until = 0.0
 
+    def warm(self) -> bool:
+        """Load the model, remembering whether Ollama could be reached."""
+        try:
+            return self.client.warm(on_reachable=self._resume_cleanup)
+        except Exception as exc:
+            if is_connection_failure(exc):
+                self._pause_cleanup()
+            raise
+
+    def _pause_cleanup(self) -> None:
+        self._unreachable_until = time.monotonic() + OLLAMA_UNREACHABLE_RETRY_SECONDS
+
+    def _resume_cleanup(self) -> None:
+        self._unreachable_until = 0.0
+
     def process(self, text: str) -> CleanupResult:
         """Return cleaned text and the cleanup outcome, keeping input on failure."""
         started = time.perf_counter()
@@ -522,9 +577,7 @@ class LLMPostProcessor:
             )
         except Exception as exc:
             if is_connection_failure(exc):
-                self._unreachable_until = (
-                    time.monotonic() + OLLAMA_UNREACHABLE_RETRY_SECONDS
-                )
+                self._pause_cleanup()
                 observe("failed", "cleanup_unreachable", "error")
                 diagnostics.warning(
                     "Could not reach Ollama. Using original transcript and pausing cleanup.",
