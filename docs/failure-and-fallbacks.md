@@ -58,6 +58,9 @@ flowchart LR
     Disabled --> FullFallback
 ```
 
+A failed or incomplete call that covered several waiting segments does not degrade
+the live path by itself. Each segment is first transcribed alone.
+
 A degraded live path does not mean the recording failed. It means murmur should
 ignore partial live output and rebuild the final transcript from the full
 recording. Live VAD initialization failure is handled as a disabled optimization

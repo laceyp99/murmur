@@ -211,8 +211,9 @@ enough trailing silence.
 ### Live Transcription
 
 `LiveTranscriptionWorker` receives sealed speech segments and transcribes them
-serially. It does not apply document-level cleanup per segment. Instead, it
-stores ordered `TranscriptChunk` objects in `TranscriptAccumulator`, preserving
+serially. Segments that queue up while Whisper is busy
+[share one call](live-pipeline.md#live-transcription-worker). The worker does not
+apply document-level cleanup per segment. Instead, it stores ordered `TranscriptChunk` objects in `TranscriptAccumulator`, preserving
 segment order by `segment_id`.
 
 All transcription paths use each clip or segment's source sample rate to

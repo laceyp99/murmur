@@ -26,6 +26,8 @@ from .vad_audio import resample_audio
 
 NO_SPEECH_THRESHOLD = 0.4
 LOGPROB_THRESHOLD = -0.6
+MERGE_GAP_SECONDS = 0.3
+MIN_MERGED_COVERAGE = 0.5
 
 
 def _should_accept_whisper_segment(segment: Mapping[str, object]) -> bool:
@@ -349,17 +351,81 @@ class Transcriber:
         """Transcribe one segment without document-level cleanup."""
         return self._transcribe_segment_audio(segment.audio, segment.sample_rate)
 
+    def transcribe_merged(self, segments: Sequence[AudioSegmentLike]) -> str | None:
+        """Transcribe consecutive segments in one Whisper call.
+
+        Whisper can skip part of a merged clip, or the no-speech filter can drop
+        it. Return None when accepted text does not cover every segment, so the
+        caller can transcribe them separately.
+        """
+        gap = np.zeros(round(MERGE_GAP_SECONDS * WHISPER_SAMPLE_RATE), dtype=np.float32)
+        parts: list[np.ndarray] = []
+        spans: list[tuple[float, float]] = []
+        position = 0
+        for segment in segments:
+            # Normalizing each segment on its own keeps quiet ones audible.
+            audio = self._prepare_audio(segment.audio, segment.sample_rate)
+            spans.append(
+                (
+                    position / WHISPER_SAMPLE_RATE,
+                    (position + audio.size) / WHISPER_SAMPLE_RATE,
+                )
+            )
+            parts += [audio, gap]
+            position += audio.size + gap.size
+
+        result = self._run_whisper(np.concatenate(parts[:-1]))
+        if not self._accepted_text_covers(result, spans):
+            return None
+        return self._post_process_segment_text(
+            self._extract_accepted_whisper_text(result)
+        )
+
+    def _accepted_text_covers(
+        self, result: Mapping[str, object], spans: Sequence[tuple[float, float]]
+    ) -> bool:
+        """Check Whisper timestamps for accepted text over most of every span."""
+        segments = result.get("segments")
+        if not isinstance(segments, list):
+            return False
+
+        accepted: list[tuple[float, float]] = []
+        for segment in segments:
+            start = _as_optional_float(segment.get("start"))
+            end = _as_optional_float(segment.get("end"))
+            if start is None or end is None:
+                return False
+            if self._get_whisper_text(segment) and _should_accept_whisper_segment(
+                segment
+            ):
+                accepted.append((start, end))
+
+        return all(
+            sum(
+                max(0.0, min(end, stop) - max(start, begin)) for begin, stop in accepted
+            )
+            >= MIN_MERGED_COVERAGE * (end - start)
+            for start, end in spans
+        )
+
     def _transcribe_segment_audio(self, audio: np.ndarray, sample_rate: int) -> str:
         """Transcribe one waveform segment without final document cleanup."""
+        prepared_audio = self._prepare_audio(audio, sample_rate)
+        if prepared_audio.size == 0:
+            return ""
+
+        raw_text = self._extract_accepted_whisper_text(
+            self._run_whisper(prepared_audio)
+        )
+        return self._post_process_segment_text(raw_text)
+
+    def _run_whisper(self, prepared_audio: np.ndarray) -> Mapping[str, object]:
+        """Run one Whisper call on 16 kHz normalized audio."""
         if self._model is None:
             self.load_model()
         model = self._model
         if model is None:
             raise RuntimeError("Whisper model is not loaded")
-
-        prepared_audio = self._prepare_audio(audio, sample_rate)
-        if prepared_audio.size == 0:
-            return ""
 
         started = time.perf_counter()
         try:
@@ -387,9 +453,7 @@ class Transcriber:
             whisper_model=self._model_name,
             device=self._device,
         )
-
-        raw_text = self._extract_accepted_whisper_text(result)
-        return self._post_process_segment_text(raw_text)
+        return result
 
     def _extract_accepted_whisper_text(self, result: Mapping[str, object]) -> str:
         """Use Whisper segment metadata to drop likely non-speech text."""

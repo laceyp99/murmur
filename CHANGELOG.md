@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.20] - 2026-12-26
+
+### Changed
+
+- On PCs where Whisper falls behind while you speak, Murmur now transcribes waiting phrases together, so long dictations finish sooner after you stop.
+
 ## [0.2.19] - 2026-12-25
 
 ### Added

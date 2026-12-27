@@ -105,13 +105,36 @@ The live VAD worker owns:
 The live transcription worker owns:
 
 - A serial queue of sealed speech segments.
+- Merging segments that are already waiting into one Whisper call.
 - Segment-level retry.
-- Per-segment transcription latency.
+- Per-call transcription latency.
 - Callback-safe failure reporting.
 - Ordered transcript accumulation.
 
 Serial transcription matters because it avoids multiple Whisper calls competing
 for the same local model and keeps output ordering predictable.
+
+Whisper pads every clip to 30 seconds, so a short segment costs almost as much
+as a long one. When Whisper falls behind the speaker, the worker joins
+consecutive waiting segments into one clip of up to 28 seconds. Each segment is
+normalized on its own first, and a short silence separates it from the next. The
+merged chunk keeps the first segment's ID, so order is unchanged. When nothing
+is waiting, each segment gets its own call.
+
+Whisper sometimes skips part of a longer clip, and the no-speech filter can drop
+a short phrase at the end. Murmur compares Whisper's timestamps with the position
+of each segment. If accepted text covers less than half of any segment, or the
+call fails, the group is transcribed again one segment at a time with the normal
+retry, so one bad segment does not fail its neighbors.
+
+A merged clip has some side effects:
+
+- Segment counts and latencies in diagnostics, and live Whisper attempts in
+  statistics, count calls. They can be lower than the number of sealed segments.
+- Periods between merged segments come from Whisper and are kept. Joining only
+  trims periods between chunks.
+- Automatic language detection runs once per call, so phrases in different
+  languages are more reliable when Whisper keeps up.
 
 If live VAD cannot be initialized—for example, because the configured sample
 rate is not supported by WebRTC—the recorder still starts without a live VAD

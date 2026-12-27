@@ -8,11 +8,16 @@ from typing import TYPE_CHECKING, Protocol
 
 from . import diagnostics
 from .observations import ObservationCallback, observe_transcription
+from .transcription import MERGE_GAP_SECONDS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     import numpy as np
+
+# Whisper pads every clip to 30 s, so a short clip costs about as much as a long
+# one. Stay a little under that so a merged clip still fits one window.
+MAX_MERGED_SECONDS = 28.0
 
 
 class LiveSegmentLike(Protocol):
@@ -36,10 +41,15 @@ class LiveTranscriberLike(Protocol):
 
     def transcribe_segment(self, segment: LiveSegmentLike) -> str: ...
 
+    def transcribe_merged(self, segments: Sequence[LiveSegmentLike]) -> str | None: ...
+
 
 @dataclass(frozen=True)
 class TranscriptChunk:
-    """One completed live transcription chunk."""
+    """One completed live transcription call.
+
+    A call that covered several waiting segments uses the first segment's ID.
+    """
 
     segment_id: int
     text: str
@@ -104,7 +114,10 @@ class TranscriptAccumulator:
 
 
 class LiveTranscriptionWorker:
-    """Serially transcribe sealed live segments in a background worker."""
+    """Serially transcribe sealed live segments in a background worker.
+
+    Segments that are already waiting when the worker is free share one call.
+    """
 
     def __init__(
         self,
@@ -200,16 +213,78 @@ class LiveTranscriptionWorker:
             if segment is None or self._cancelled.is_set():
                 break
 
-            chunk = self._transcribe_segment_with_retry(segment)
-            if chunk is None or self._cancelled.is_set():
-                continue
+            group = self._take_waiting_segments(segment)
+            if len(group) > 1:
+                chunk = self._transcribe_merged(group)
+                if chunk is not None:
+                    self._publish_chunk(chunk)
+                    continue
 
-            self._invoke_callback("on_segment_transcribed", chunk)
+            for segment in group:
+                chunk = self._transcribe_segment_with_retry(segment)
+                if chunk is not None:
+                    self._publish_chunk(chunk)
 
-            if self.accumulator.add_chunk(chunk):
-                self._invoke_callback(
-                    "on_chunk_appended", chunk, self.accumulator.get_text()
-                )
+    def _take_waiting_segments(self, first: LiveSegmentLike) -> list[LiveSegmentLike]:
+        """Take the segments queued behind ``first`` that fit in the same call."""
+        group = [first]
+        total_seconds = first.duration
+        # Every put and the cancel drain hold this lock, and only this thread
+        # consumes, so the peeked item is the one removed.
+        with self._state_lock:
+            while self._queue.queue:
+                waiting = self._queue.queue[0]
+                if waiting is None:
+                    break
+                total_seconds += MERGE_GAP_SECONDS + waiting.duration
+                if total_seconds > MAX_MERGED_SECONDS:
+                    break
+                self._queue.get_nowait()
+                group.append(waiting)
+        return group
+
+    def _transcribe_merged(
+        self, segments: list[LiveSegmentLike]
+    ) -> TranscriptChunk | None:
+        """Transcribe segments in one call, or return None to run them singly."""
+        segment_id = segments[0].segment_id
+        start_time = time.time()
+        text: str | None = None
+        try:
+            with observe_transcription(self.observer, stage="whisper_live"):
+                text = self.transcriber.transcribe_merged(segments)
+        except Exception as exc:
+            diagnostics.debug(
+                "Merged live transcription failed.",
+                segment_id=segment_id,
+                exception=exc,
+            )
+
+        latency_seconds = time.time() - start_time
+        diagnostics.debug(
+            "Live segments merged",
+            segment_id=segment_id,
+            count=len(segments),
+            elapsed_s=latency_seconds,
+            success=text is not None,
+        )
+        if text is None:
+            return None
+        return TranscriptChunk(
+            segment_id=segment_id, text=text, latency_seconds=latency_seconds
+        )
+
+    def _publish_chunk(self, chunk: TranscriptChunk) -> None:
+        """Store a finished chunk and notify listeners unless cancelled."""
+        if self._cancelled.is_set():
+            return
+
+        self._invoke_callback("on_segment_transcribed", chunk)
+
+        if self.accumulator.add_chunk(chunk):
+            self._invoke_callback(
+                "on_chunk_appended", chunk, self.accumulator.get_text()
+            )
 
     def _transcribe_segment_with_retry(
         self,

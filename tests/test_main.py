@@ -2513,7 +2513,7 @@ def test_cancel_or_exit_while_normal_stop_drains_live_worker(
     monkeypatch.setattr(app.transcriber, "transcribe_segment", transcribe)
     app._start_live_transcription()
     worker = app.live_transcription_worker
-    worker.submit_segment(SimpleNamespace(segment_id=0))
+    worker.submit_segment(SimpleNamespace(segment_id=0, duration=1.0))
     if exit_app:
         app.hotkey_manager.unregister = lambda: None
         app.tray.stop = lambda: None
