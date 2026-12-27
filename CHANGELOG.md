@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.20] - 2026-12-26
+
+### Fixed
+
+- Memory use and thread count no longer grow with every dictation. Before, a long day of dictating on the CPU could use several gigabytes and eventually crash Murmur.
+
 ## [0.2.19] - 2026-12-25
 
 ### Added

@@ -1,3 +1,8 @@
+import contextlib
+import gc
+import threading
+import time
+import weakref
 from threading import Event
 
 import numpy as np
@@ -180,6 +185,60 @@ def test_disabled_cleanup_reports_off_even_for_empty_text():
     with observe_transcription(events.append):
         Transcriber(config=config, device="cpu").finalize_text("")
     assert (events[-1]["outcome"], events[-1]["code"]) == ("off", "cleanup_disabled")
+
+
+def test_model_calls_from_different_threads_share_one_daemon_thread():
+    used = []
+
+    class Model:
+        def transcribe(self, *args, **kwargs):
+            used.append(threading.current_thread())
+            if len(used) == 2:
+                raise RuntimeError("model failure")
+            return {"text": "hello"}
+
+    transcriber = Transcriber(config=FakeConfig(), model=Model(), device="cpu")
+    audio = AudioData(np.ones(160), 16000, 0.01)
+
+    def dictate():
+        with contextlib.suppress(RuntimeError):
+            transcriber.transcribe_segment(audio)
+
+    for _ in range(3):
+        caller = threading.Thread(target=dictate)
+        caller.start()
+        caller.join(timeout=5)
+    transcriber.transcribe(audio)
+
+    assert len(used) == 4
+    assert len(set(used)) == 1
+    # A non-daemon thread would hold up exit until a running model call finished.
+    assert used[0].daemon
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_audio_is_released_after_the_model_call(fails):
+    references = []
+
+    class Model:
+        def transcribe(self, audio, **kwargs):
+            references.append(weakref.ref(audio))
+            if fails:
+                raise RuntimeError("model failure")
+            return {"text": "hello"}
+
+    transcriber = Transcriber(config=FakeConfig(), model=Model(), device="cpu")
+    gc.disable()
+    try:
+        with contextlib.suppress(RuntimeError):
+            transcriber.transcribe_segment(AudioData(np.ones(160), 16000, 0.01))
+        # The inference thread drops its own reference just after replying.
+        deadline = time.monotonic() + 5
+        while references[0]() is not None and time.monotonic() < deadline:
+            time.sleep(0.001)
+        assert references[0]() is None
+    finally:
+        gc.enable()
 
 
 def test_transcription_continues_when_observer_raises():
