@@ -639,7 +639,8 @@ def test_recovery_buttons_stay_in_place_when_warning_appears(monkeypatch, scale)
         assert view._hover == "Retry copy"
 
 
-def test_label_change_starts_from_screen_and_settles_on_new_label(monkeypatch):
+def make_drawing_view(monkeypatch, scale=1):
+    """Build a real view that draws for a fake screen and clock."""
     from types import SimpleNamespace
 
     now = [0.0]
@@ -649,17 +650,49 @@ def test_label_change_starts_from_screen_and_settles_on_new_label(monkeypatch):
     )
     view = overlay_module.OverlayWindow.__new__(overlay_module.OverlayWindow)
     view._state = HIDDEN
-    view._scale = 1
+    view._scale = scale
     view._hover = view._tooltip_job = view._tooltip = None
     view._visible = False
     view._message = ""
     view._image = None
     view._transition = None
     view._geometry = None
-    view._font = overlay_module._load_font(1)
+    view._font = overlay_module._load_font(scale)
     view._window = SimpleNamespace(geometry=lambda _value: None)
     monkeypatch.setattr(view, "_present", lambda _image: None)
     monkeypatch.setattr(view, "_show_window", lambda: None)
+    return view, now
+
+
+@pytest.mark.parametrize("scale", [1, 1.5, 2])
+@pytest.mark.parametrize(
+    ("state", "message"),
+    [
+        (overlay_module.CANCELLED_DONE, "Cancelled"),
+        (ERROR, "No audio captured"),
+        (ERROR, "Transcription failed"),
+        (SUCCESS, SUCCESS_MESSAGE),
+    ],
+)
+def test_new_recording_can_replace_a_narrow_result_pill(
+    monkeypatch, state, message, scale
+):
+    # The recording pill's fixed parts alone can be wider than the result pill.
+    view, now = make_drawing_view(monkeypatch, scale)
+    view.show(state, message, 1.0)
+    for frame in range(5):
+        view.show(RECORDING, "0:00", frame / 60)
+        now[0] += 1 / 60
+        # Cancelling mid-growth captures the pill while it is still too narrow.
+        view.show(overlay_module.CANCELLED, "Cancelled", 0.0)
+        view.show(RECORDING, "0:00", 0.0)
+
+    now[0] += overlay_module.TRANSITION_SECONDS
+    assert view.show(RECORDING, "0:00", 1.0) is False
+
+
+def test_label_change_starts_from_screen_and_settles_on_new_label(monkeypatch):
+    view, now = make_drawing_view(monkeypatch)
 
     # A pill that just appeared, and a ticking timer, have no transition.
     assert view.show(RECORDING, "0:01", 1.0) is False

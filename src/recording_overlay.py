@@ -908,16 +908,14 @@ def _label_box(
     state: str, size: tuple[int, int], scale: float
 ) -> tuple[int, int, int, int]:
     """Return the text area, including room for blur, inside a pill of ``size``."""
-    left = _text_left(state)
+    text_left = _text_left(state)
     # Everything but the text has a fixed width, so the rest is the text area.
-    right = size[0] - overlay_size(state, 0, scale)[0] + left * scale
+    text_right = size[0] - overlay_size(state, 0, scale)[0] + text_left * scale
+    left = round((text_left - _LABEL_MARGIN) * scale)
+    # A pill still growing from a narrower state may have no room for text yet.
+    right = max(left, round(text_right + _LABEL_MARGIN * scale))
     inset = round(_FADE_INSET * scale)
-    return (
-        round((left - _LABEL_MARGIN) * scale),
-        inset,
-        round(right + _LABEL_MARGIN * scale),
-        size[1] - inset,
-    )
+    return left, inset, right, size[1] - inset
 
 
 def _icon_box(height: int, scale: float) -> tuple[int, int, int, int]:

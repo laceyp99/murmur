@@ -270,7 +270,8 @@ seconds before `max_recording_duration`, it becomes an amber countdown (`15s`
 down to `1s`). The pill keeps one width for the whole recording.
 
 When the label changes, the old text blurs out as the new text sharpens, in
-about a quarter second. The icon fades over and the pill eases to its new width.
+about a quarter second, and the pill eases to its new width. The icon fades over
+between processing and result states; the recording bars switch at once.
 On a successful copy, the check draws itself. A cancelled dictation draws its X
 in two slashes. The warning symbol for a failure pops in, swelling briefly before
 it settles. Timer ticks change instantly.
