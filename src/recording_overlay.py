@@ -17,10 +17,18 @@ import sys
 import time
 import tkinter as tk
 from ctypes import wintypes
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 import numpy as np
-from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageTk
+from PIL import (
+    Image,
+    ImageChops,
+    ImageColor,
+    ImageDraw,
+    ImageFilter,
+    ImageFont,
+    ImageTk,
+)
 
 from . import diagnostics
 
@@ -55,6 +63,13 @@ SUCCESS_HIDE_MS = 2000
 ERROR_HIDE_MS = 3000
 NOTICE_HIDE_MS = 5000
 ANIMATION_FRAME_MS = 40
+# A label change blurs from the old text to the new, at a smoother frame rate.
+TRANSITION_SECONDS = 0.28
+# Windows timers tick every 15.6 ms. A shorter delay lands on the next tick, about
+# 60 frames per second; 16 ms would just miss it and halve that.
+TRANSITION_FRAME_MS = 10
+# A result icon makes its entrance once the previous icon has mostly faded.
+ICON_DELAY_SECONDS = 0.09
 
 # One bar per 100 ms recorder block, so the pill shows about two seconds.
 HISTORY_BARS = 20
@@ -75,6 +90,14 @@ _SESSION_STAGES = {
     CANCELLED_DONE: 5,
 }
 _ANIMATED_STATES = frozenset({RECORDING, PROCESSING})
+# The check and the cancelled X draw themselves; the failure triangle pops in.
+ICON_ENTRANCE_SECONDS = {
+    SUCCESS: 0.3,
+    ERROR: 0.3,
+    RECOVERY: 0.3,
+    CANCELLED: 0.34,
+    CANCELLED_DONE: 0.34,
+}
 _Action = Literal["Cancel dictation", "Retry copy", "Discard transcription"]
 
 _TRANSPARENT_KEY = "#010203"
@@ -89,14 +112,32 @@ _PILL_HEIGHT = 36
 _RECORDING_PILL_WIDTH = 170
 # Waveform center measured from the left of a timer-less recording pill.
 _WAVEFORM_CENTER = 67
-# The divider sits this far from the right edge, leaving room for the X.
-_CANCEL_WIDTH = 38
 _ACTION_WIDTH = 36
 _BOTTOM_MARGIN = 16
 _TEXT_PADDING = 14
 _TEXT_ICON_SIZE = 16
-_TEXT_ICON_GAP = 8
+# Text is centered between the icon and the buttons or edge, so both gaps match.
+_TEXT_GAP = 14
+# Reserved right of the text. Buttons are smaller than their click areas, which
+# leaves most of the gap; the wider retry icon needs slightly more.
+_BUTTONS_WIDTH = {PROCESSING: _ACTION_WIDTH, RECOVERY: 2 * _ACTION_WIDTH + 2}
+# These center the timer between the pill's edge and the waveform.
+_TIMER_LEFT = 10.5
+_TIMER_GAP = 8
 _FONT_PIXELS = 13.5
+# The popping triangle swells about 13% past full size before settling.
+_POP_OVERSHOOT = 2.0
+# Each slash of the cancelled X takes this share of its entrance; the rest is a
+# pause between them.
+_X_STROKE_SHARE = 0.38
+# Blur strength at the faintest point of a label change.
+_BLUR_RADIUS = 4
+# Room around the text for its blur; it stops short of the icon and buttons.
+_LABEL_MARGIN = 6
+# Closer to the edge, a fading area would cover the pill's rounded corners.
+_LABEL_MIN_LEFT = 8
+# Fading areas skip this much at the top and bottom to miss the rounded corners.
+_FADE_INSET = 4
 # Shapes are drawn this many times larger, then reduced to smooth their edges.
 _SUPERSAMPLE = 4
 
@@ -139,6 +180,15 @@ class _BlendFunction(ctypes.Structure):
         ("SourceConstantAlpha", ctypes.c_ubyte),
         ("AlphaFormat", ctypes.c_ubyte),
     )
+
+
+class _Transition(NamedTuple):
+    """The outgoing look, captured when the pill's label changes."""
+
+    label: Image.Image
+    icon: Image.Image | None
+    width: int
+    started_at: float
 
 
 class RecordingOverlay:
@@ -239,7 +289,11 @@ class RecordingOverlay:
         if session != self._session:
             self._cancelled_at = None
         # A new label in the same state keeps the timer and spinner running.
-        if state != self.state or session != self._session:
+        # The two cancelled states look the same, so the X is drawn only once.
+        same_look = state == self.state or (
+            state == CANCELLED_DONE and self.state == CANCELLED
+        )
+        if not same_look or session != self._session:
             self._started_at = self._clock()
         self._cancel_jobs()
         self._ensure_view()
@@ -255,16 +309,14 @@ class RecordingOverlay:
         )
         if state in {CANCELLED, CANCELLED_DONE} and self._cancelled_at is None:
             self._cancelled_at = self._started_at
-        self._render()
+        self._render_and_schedule()
 
-        if state in _ANIMATED_STATES:
-            self._frame_job = self._master.after(ANIMATION_FRAME_MS, self._on_frame)
-        elif state == CANCELLED_DONE:
+        if state == CANCELLED_DONE:
             assert self._cancelled_at is not None
             elapsed = self._clock() - self._cancelled_at
             remaining = max(0, CANCELLED_HIDE_MS - round(elapsed * 1000))
             self._hide_job = self._master.after(remaining, self._on_hide_timeout)
-        elif state not in {CANCELLED, RECOVERY}:
+        elif state not in {*_ANIMATED_STATES, CANCELLED, RECOVERY}:
             delay = {SUCCESS: SUCCESS_HIDE_MS, NOTICE: NOTICE_HIDE_MS}.get(
                 state, ERROR_HIDE_MS
             )
@@ -281,7 +333,15 @@ class RecordingOverlay:
         if self._on_recovery is not None:
             self._view.set_recovery_callback(self.recover)
 
-    def _render(self) -> None:
+    def _render_and_schedule(self) -> None:
+        """Draw now, and again soon while anything is still animating."""
+        transitioning = self._render()
+        if transitioning or self.state in _ANIMATED_STATES:
+            delay = TRANSITION_FRAME_MS if transitioning else ANIMATION_FRAME_MS
+            self._frame_job = self._master.after(delay, self._on_frame)
+
+    def _render(self) -> bool:
+        """Draw the current state; return whether it is still transitioning."""
         assert self._view is not None
         elapsed = self._clock() - self._started_at
         if self.state == RECORDING:
@@ -289,7 +349,7 @@ class RecordingOverlay:
             levels = self._read_levels()
         else:
             message, levels = self._message, []
-        self._view.show(self.state, message, elapsed, levels)
+        return self._view.show(self.state, message, elapsed, levels)
 
     def _read_limit(self) -> float | None:
         """Return the recording limit, or None to show only the timer."""
@@ -320,11 +380,10 @@ class RecordingOverlay:
 
     def _on_frame(self) -> None:
         self._frame_job = None
-        if self._failed or self.state not in _ANIMATED_STATES:
+        if self._failed or self.state == HIDDEN:
             return
         try:
-            self._render()
-            self._frame_job = self._master.after(ANIMATION_FRAME_MS, self._on_frame)
+            self._render_and_schedule()
         except Exception as exc:
             self._fail(exc)
 
@@ -373,6 +432,10 @@ class OverlayWindow:
         self._geometry: tuple[int, int, int, int] | None = None
         self._visible = False
         self._state = HIDDEN
+        self._message = ""
+        self._elapsed = 0.0
+        self._image: Image.Image | None = None
+        self._transition: _Transition | None = None
         self._cancel_callback: Callable[[], None] | None = None
         self._recovery_callback: Callable[[bool], None] | None = None
         self._hover: _Action | None = None
@@ -432,7 +495,7 @@ class OverlayWindow:
             self._clear_tooltip()
             # Recovery is static, so there is no animation frame to repaint it.
             if self._state == RECOVERY:
-                self.show(RECOVERY, self._message, 0)
+                self.show(RECOVERY, self._message, self._elapsed)
             if hover:
                 self._tooltip_job = self._window.after(500, self._show_tooltip)
 
@@ -497,12 +560,22 @@ class OverlayWindow:
 
     def show(
         self, state: str, message: str, elapsed: float, levels: Sequence[float] = ()
-    ) -> None:
+    ) -> bool:
+        """Draw the pill; return whether it is still changing to this look."""
+        if not self._visible or self._image is None:
+            self._transition = None
+        elif message != self._message and not state == self._state == RECORDING:
+            # Capturing the pixels on screen keeps an interrupted change smooth.
+            # Timer ticks are excluded, so the running time stays easy to read.
+            self._transition = _capture_transition(
+                self._image, self._state, state, self._scale
+            )
         if state != self._state:
             self._hover = None
             self._clear_tooltip()
         self._state = state
         self._message = message
+        self._elapsed = elapsed
         # Size for every message the state can show, so buttons stay put as it changes.
         labels = {
             RECORDING: _TIMER_WIDTH_LABELS,
@@ -511,9 +584,32 @@ class OverlayWindow:
         }.get(state, (message,))
         text_width = math.ceil(max(self._font.getlength(label) for label in labels))
         size = overlay_size(state, text_width, self._scale)
-        image = render_pill(
-            state, message, elapsed, levels, size, self._scale, self._font, self._hover
-        )
+        transition = self._transition
+        progress = 1.0
+        if transition is not None:
+            progress = (time.monotonic() - transition.started_at) / TRANSITION_SECONDS
+        if transition is None or progress >= 1:
+            self._transition = None
+            image = render_pill(
+                state,
+                message,
+                elapsed,
+                levels,
+                size,
+                self._scale,
+                self._font,
+                self._hover,
+            )
+        else:
+            eased = 1 - (1 - progress) ** 3
+            width = round(transition.width + (size[0] - transition.width) * eased)
+            label = _draw_label(state, message, size, self._scale, self._font)
+            size = (width, size[1])
+            image = render_pill(
+                state, "", elapsed, levels, size, self._scale, self._font, self._hover
+            )
+            _draw_transition(image, state, transition, label, progress, self._scale)
+        self._image = image
 
         if not self._visible or self._geometry is None or self._geometry[2:] != size:
             x, y = overlay_position(_primary_work_area(self._window), size, self._scale)
@@ -524,6 +620,9 @@ class OverlayWindow:
         if not self._visible:
             self._show_window()
             self._visible = True
+        entrance = ICON_ENTRANCE_SECONDS.get(state)
+        icon_entering = entrance is not None and elapsed < ICON_DELAY_SECONDS + entrance
+        return self._transition is not None or icon_entering
 
     def hide(self) -> None:
         self._state = HIDDEN
@@ -570,15 +669,10 @@ def overlay_size(state: str, text_width: int, scale: float) -> tuple[int, int]:
     """Return the pill's physical size for ``state``."""
     height = round(_PILL_HEIGHT * scale)
     if state == RECORDING:
-        # The timer sits left of the waveform, one icon gap away.
-        return round(
-            (_RECORDING_PILL_WIDTH + _TEXT_ICON_GAP) * scale + text_width
-        ), height
-    right = {
-        RECOVERY: _TEXT_ICON_GAP + 2 * _ACTION_WIDTH,
-        PROCESSING: _TEXT_PADDING + _CANCEL_WIDTH,
-    }.get(state, _TEXT_PADDING)
-    chrome = (_TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP + right) * scale
+        # The timer sits left of the waveform.
+        return round((_RECORDING_PILL_WIDTH + _TIMER_GAP) * scale + text_width), height
+    right = _BUTTONS_WIDTH.get(state, _TEXT_PADDING)
+    chrome = (_text_left(state) + right) * scale
     return round(chrome + text_width), height
 
 
@@ -754,31 +848,25 @@ def render_pill(
     )
 
     icon_left = _TEXT_PADDING * unit
+    icon_x = icon_left + 8 * unit
+    entrance = (elapsed - ICON_DELAY_SECONDS) / ICON_ENTRANCE_SECONDS.get(state, 1)
+    entrance = min(1.0, max(0.0, entrance))
     if state == RECORDING:
         # The waveform keeps its place relative to the X as the timer adds width.
         waveform_x = width - (_RECORDING_PILL_WIDTH - _WAVEFORM_CENTER) * unit
         _draw_history(draw, waveform_x, center_y, levels, unit)
     elif state == PROCESSING:
-        _draw_spinner(draw, icon_left + 8 * unit, center_y, elapsed, unit)
+        _draw_spinner(draw, icon_x, center_y, elapsed, unit)
     elif state == SUCCESS:
-        _draw_checkmark(draw, icon_left, center_y, unit)
-    elif state in {ERROR, NOTICE, RECOVERY}:
-        _draw_warning(draw, icon_left, center_y, unit)
-    else:
-        _draw_x(draw, icon_left + 8 * unit, center_y, unit)
+        _draw_checkmark(draw, icon_left, center_y, unit, entrance)
+    elif state == NOTICE:
+        _draw_warning(draw, icon_x, center_y, unit)
+    elif state in {CANCELLED, CANCELLED_DONE}:
+        _draw_cancelled(draw, icon_x, center_y, unit, entrance)
+    elif entrance > 0:
+        _draw_warning(draw, icon_x, center_y, unit * _pop_scale(entrance))
 
     if state in _ANIMATED_STATES or state == RECOVERY:
-        dividers = (
-            (_ACTION_WIDTH, 2 * _ACTION_WIDTH)
-            if state == RECOVERY
-            else (_CANCEL_WIDTH,)
-        )
-        for offset in dividers:
-            x = width - offset * unit
-            draw.rectangle(
-                (x - unit / 2, 8 * unit, x + unit / 2, height - 8 * unit),
-                fill=_TRACK_COLOR,
-            )
         close_x = width - _ACTION_WIDTH * unit / 2
         retry_x = close_x - _ACTION_WIDTH * unit
         if hover:
@@ -790,22 +878,143 @@ def render_pill(
 
     image = image.reduce(_SUPERSAMPLE)
     if message:
-        if state == RECORDING:
-            # The timer has no icon; the countdown ("15s") is amber, "0:42" is not.
-            text_left = _TEXT_PADDING
-            color = _ERROR_COLOR if message.endswith("s") else _ICON_COLOR
-        else:
-            text_left = _TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP
-            color = _ICON_COLOR
-        # The font smooths itself, so text is drawn at final size to stay crisp.
-        ImageDraw.Draw(image).text(
-            (text_left * scale, size[1] / 2),
-            message,
-            anchor="lm",
-            fill=color,
-            font=font,
-        )
+        left, right = _text_span(state, size[0], scale)
+        _draw_text(image, state, message, (left + right) / 2, font)
     return image
+
+
+def _text_left(state: str) -> float:
+    """Return where the text area starts, in logical pixels; the timer has no icon."""
+    if state == RECORDING:
+        return _TIMER_LEFT
+    return _TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_GAP
+
+
+def _text_span(state: str, width: int, scale: float) -> tuple[float, float]:
+    """Return the text area's left and right in a pill of ``width``."""
+    left = _text_left(state) * scale
+    # Everything but the text has a fixed width, so the rest is the text area.
+    return left, width - overlay_size(state, 0, scale)[0] + left
+
+
+def _draw_text(
+    image: Image.Image,
+    state: str,
+    message: str,
+    center_x: float,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+) -> None:
+    # The countdown ("15s") is amber; the timer ("0:42") is not.
+    countdown = state == RECORDING and message.endswith("s")
+    # Center the capitals, not the font's full line, which sits visibly low. A
+    # whole-pixel baseline keeps letters crisp.
+    capital_height = -font.getbbox("H", anchor="ls")[1]
+    baseline = round((image.height + capital_height) / 2)
+    # The font smooths itself, so text is drawn at final size to stay crisp.
+    ImageDraw.Draw(image).text(
+        (center_x, baseline),
+        message,
+        anchor="ms",
+        fill=_ERROR_COLOR if countdown else _ICON_COLOR,
+        font=font,
+    )
+
+
+def _label_box(
+    state: str, size: tuple[int, int], scale: float
+) -> tuple[int, int, int, int]:
+    """Return the text area, including room for blur, inside a pill of ``size``."""
+    text_left, text_right = _text_span(state, size[0], scale)
+    # The timer starts close to the edge, so stay clear of the rounded corner.
+    left = round(max(text_left / scale - _LABEL_MARGIN, _LABEL_MIN_LEFT) * scale)
+    # A pill still growing from a narrower state may have no room for text yet.
+    # Keep one pixel, because blurring an empty image crashes Pillow 10.
+    right = max(left + 1, round(text_right + _LABEL_MARGIN * scale))
+    inset = round(_FADE_INSET * scale)
+    return left, inset, right, size[1] - inset
+
+
+def _icon_box(height: int, scale: float) -> tuple[int, int, int, int]:
+    """Return the area left of the text that holds the state's icon."""
+    inset = round(_FADE_INSET * scale)
+    right = _text_left(PROCESSING) - _LABEL_MARGIN
+    return (
+        round((_TEXT_PADDING - 2) * scale),
+        inset,
+        round(right * scale),
+        height - inset,
+    )
+
+
+def _capture_transition(
+    image: Image.Image, old_state: str, state: str, scale: float
+) -> _Transition:
+    """Save the text and icon on screen so they can fade out."""
+    icon = None
+    # The timer has no icon, and an unchanged state keeps its icon running.
+    if state != old_state and RECORDING not in {state, old_state}:
+        icon = image.crop(_icon_box(image.height, scale)).convert("RGB")
+    label = image.crop(_label_box(old_state, image.size, scale)).convert("RGB")
+    return _Transition(label, icon, image.width, time.monotonic())
+
+
+def _draw_label(
+    state: str,
+    message: str,
+    size: tuple[int, int],
+    scale: float,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+) -> Image.Image:
+    """Draw only the text area of a pill of ``size``."""
+    left, top, right, bottom = _label_box(state, size, scale)
+    label = Image.new("RGB", (right - left, bottom - top), _PILL_COLOR)
+    text_left, text_right = _text_span(state, size[0], scale)
+    _draw_text(label, state, message, (text_left + text_right) / 2 - left, font)
+    return label
+
+
+def _draw_transition(
+    image: Image.Image,
+    state: str,
+    transition: _Transition,
+    label: Image.Image,
+    progress: float,
+    scale: float,
+) -> None:
+    """Blur from the old text to ``label`` and fade from the old icon."""
+    left, top, right, bottom = _label_box(state, image.size, scale)
+    # The pill may still be narrower than its text, so crop to what fits.
+    area = (right - left, bottom - top)
+    blur = _BLUR_RADIUS * scale
+    old = _fade(transition.label, area, 1 - 1.6 * progress, blur * progress)
+    new = _fade(label, area, 1.6 * progress - 0.6, blur * (1 - progress))
+    # Text is lighter than the pill, so the lighter pixel shows both layers.
+    image.paste(ImageChops.lighter(old, new), (left, top))
+
+    if transition.icon is not None:
+        box = _icon_box(image.height, scale)
+        area = transition.icon.size
+        old = _fade(transition.icon, area, 1 - 2 * progress)
+        new = _fade(image.crop(box).convert("RGB"), area, 2 * progress)
+        image.paste(ImageChops.lighter(old, new), box[:2])
+
+
+def _fade(
+    layer: Image.Image, size: tuple[int, int], opacity: float, blur: float = 0
+) -> Image.Image:
+    """Return ``layer`` blurred and faded toward the pill color, fit to ``size``."""
+    background = Image.new("RGB", size, _PILL_COLOR)
+    if opacity <= 0:
+        return background
+    fitted = background.copy()
+    fitted.paste(layer.filter(ImageFilter.GaussianBlur(blur)) if blur else layer)
+    return Image.blend(background, fitted, min(1.0, opacity))
+
+
+def _pop_scale(progress: float) -> float:
+    """Grow from 0 past full size, then settle at 1."""
+    remaining = progress - 1
+    return 1 + (_POP_OVERSHOOT + 1) * remaining**3 + _POP_OVERSHOOT * remaining**2
 
 
 def _draw_dot(
@@ -861,6 +1070,26 @@ def _draw_x(
             2 * scale,
             _ICON_COLOR,
         )
+
+
+def _draw_cancelled(
+    draw: ImageDraw.ImageDraw,
+    center_x: float,
+    center_y: float,
+    scale: float,
+    progress: float,
+) -> None:
+    """Draw an X in two slashes: ``/`` upward, a pause, then ``\\`` downward."""
+    # Wider than the button's X, to line up with the other state icons.
+    arm = 7 * scale
+    for begins, direction in ((0.0, -1), (1 - _X_STROKE_SHARE, 1)):
+        drawn = min(1.0, (progress - begins) / _X_STROKE_SHARE)
+        if drawn <= 0:
+            continue
+        start = (center_x - arm, center_y - direction * arm)
+        end = (center_x + arm, center_y + direction * arm)
+        tip = _along(start, end, 1 - (1 - drawn) ** 3)
+        _draw_stroke(draw, [start, tip], 2.5 * scale, _ICON_COLOR)
 
 
 def recording_timer_text(elapsed: float, limit: float | None) -> str:
@@ -924,35 +1153,49 @@ def _draw_spinner(
 
 
 def _draw_checkmark(
-    draw: ImageDraw.ImageDraw, left: float, center_y: float, scale: float
+    draw: ImageDraw.ImageDraw,
+    left: float,
+    center_y: float,
+    scale: float,
+    progress: float,
 ) -> None:
-    _draw_stroke(
-        draw,
-        [
-            (left + 1 * scale, center_y),
-            (left + 6 * scale, center_y + 5 * scale),
-            (left + 15 * scale, center_y - 5 * scale),
-        ],
-        2.5 * scale,
-        _SUCCESS_COLOR,
+    """Draw the first part of the check, up to ``progress`` of its length."""
+    if progress <= 0:
+        return
+    start = (left + 1 * scale, center_y)
+    corner = (left + 6 * scale, center_y + 5 * scale)
+    end = (left + 15 * scale, center_y - 5 * scale)
+    short, long = math.dist(start, corner), math.dist(corner, end)
+    drawn = (1 - (1 - progress) ** 3) * (short + long)
+    points = [start, _along(start, corner, min(1.0, drawn / short))]
+    if drawn > short:
+        points.append(_along(corner, end, (drawn - short) / long))
+    _draw_stroke(draw, points, 2.5 * scale, _SUCCESS_COLOR)
+
+
+def _along(
+    start: tuple[float, float], end: tuple[float, float], fraction: float
+) -> tuple[float, float]:
+    return (
+        start[0] + (end[0] - start[0]) * fraction,
+        start[1] + (end[1] - start[1]) * fraction,
     )
 
 
 def _draw_warning(
-    draw: ImageDraw.ImageDraw, left: float, center_y: float, scale: float
+    draw: ImageDraw.ImageDraw, center_x: float, center_y: float, scale: float
 ) -> None:
     corners = [
-        (left + 8 * scale, center_y - 7 * scale),
-        (left + 16 * scale, center_y + 7 * scale),
-        (left, center_y + 7 * scale),
+        (center_x, center_y - 7 * scale),
+        (center_x + 8 * scale, center_y + 7 * scale),
+        (center_x - 8 * scale, center_y + 7 * scale),
     ]
     draw.polygon(corners, fill=_ERROR_COLOR)
     _draw_stroke(draw, [*corners, corners[0]], 1.5 * scale, _ERROR_COLOR)
-    mark_x = left + 8 * scale
     _draw_stroke(
         draw,
-        [(mark_x, center_y - 2.5 * scale), (mark_x, center_y + 2 * scale)],
+        [(center_x, center_y - 2.5 * scale), (center_x, center_y + 2 * scale)],
         2 * scale,
         _PILL_COLOR,
     )
-    _draw_dot(draw, mark_x, center_y + 4.5 * scale, 1.1 * scale, _PILL_COLOR)
+    _draw_dot(draw, center_x, center_y + 4.5 * scale, 1.1 * scale, _PILL_COLOR)
