@@ -168,6 +168,8 @@ text. The gate rejects output when it is:
 
 - Empty.
 - Prefixed with common assistant-style preambles.
+- Opened with "sure", "certainly", or "of course" when the dictation did not
+  open with the same words. Filler and repeated words are ignored.
 - Much longer than the input.
 - Markdown heading shaped.
 - List shaped.
@@ -176,6 +178,10 @@ text. The gate rejects output when it is:
 This is intentionally conservative. The LLM pass should improve punctuation,
 capitalization, spacing, and obvious recognition mistakes, but it should not
 turn dictated text into an answer, a list, or a rewritten document.
+
+Before the gate runs, code fences and quotation marks wrapped around the whole
+output are removed. Quotes stay when the text inside has more of the same kind,
+so `"Yes," she said, and then, "No."` keeps all four.
 
 ## Invented Greeting Guard
 
