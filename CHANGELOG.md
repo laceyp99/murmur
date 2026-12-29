@@ -7,6 +7,13 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.21] - 2026-12-29
+
+### Changed
+
+- The Settings window has a new navy and blue look that matches the Murmur logo, with matching colors for Windows light mode. Only **Save** is brightly colored, so it stands out from the other buttons.
+- Number settings line up in one row, with a glowing slider between its lowest and highest values. A value that isn't a number gets a red border as you type.
+
 ## [0.2.20] - 2026-12-28
 
 ### Changed
