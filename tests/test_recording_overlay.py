@@ -574,8 +574,15 @@ def test_recovery_targets_repaint_on_hover_and_dispatch_separate_actions():
     view._window = FakeMaster()
     view._hover = view._tooltip_job = view._tooltip = None
     view._message = "Couldn't copy"
+    view._elapsed = 4.0
     paints = []
-    view.show = lambda *_args: paints.append(view._hover)
+    times = []
+
+    def paint(_state, _message, elapsed):
+        paints.append(view._hover)
+        times.append(elapsed)
+
+    view.show = paint
     actions = []
     view.set_recovery_callback(actions.append)
     for x in (191, 192, 245, 246, 299):
@@ -586,6 +593,8 @@ def test_recovery_targets_repaint_on_hover_and_dispatch_separate_actions():
     assert view._window.delays() == [500]
     view._on_leave()
     assert paints == ["Retry copy", "Discard transcription", None]
+    # Restarting the clock would hide the icon, which pops in from nothing.
+    assert times == [4.0, 4.0, 4.0]
     assert not view._window.jobs
 
 
@@ -611,6 +620,9 @@ def test_recovery_buttons_stay_in_place_when_warning_appears(monkeypatch, scale)
     view._scale = scale
     view._hover = "Retry copy"
     view._visible = True
+    view._message = ""
+    view._image = None
+    view._transition = None
     view._geometry = None
     view._font = overlay_module._load_font(scale)
     view._window = SimpleNamespace(geometry=lambda _value: None)
@@ -618,12 +630,185 @@ def test_recovery_buttons_stay_in_place_when_warning_appears(monkeypatch, scale)
     monkeypatch.setattr(
         overlay_module, "_primary_work_area", lambda _window: (0, 0, 1920, 1040)
     )
+    view._message = "Couldn't copy"
     view.show(RECOVERY, "Couldn't copy", 0)
     original = view._geometry
     for message in ("Retry failed", "Expires soon"):
         view.show(RECOVERY, message, 0)
         assert view._geometry == original
         assert view._hover == "Retry copy"
+
+
+def test_label_change_starts_from_screen_and_settles_on_new_label(monkeypatch):
+    from types import SimpleNamespace
+
+    now = [0.0]
+    monkeypatch.setattr(overlay_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(
+        overlay_module, "_primary_work_area", lambda _window: (0, 0, 1920, 1040)
+    )
+    view = overlay_module.OverlayWindow.__new__(overlay_module.OverlayWindow)
+    view._state = HIDDEN
+    view._scale = 1
+    view._hover = view._tooltip_job = view._tooltip = None
+    view._visible = False
+    view._message = ""
+    view._image = None
+    view._transition = None
+    view._geometry = None
+    view._font = overlay_module._load_font(1)
+    view._window = SimpleNamespace(geometry=lambda _value: None)
+    monkeypatch.setattr(view, "_present", lambda _image: None)
+    monkeypatch.setattr(view, "_show_window", lambda: None)
+
+    # A pill that just appeared, and a ticking timer, have no transition.
+    assert view.show(RECORDING, "0:01", 1.0) is False
+    assert view.show(RECORDING, "0:02", 2.0) is False
+
+    def pixels():
+        return np.asarray(view._image).astype(int)
+
+    timer = pixels()
+    assert view.show(PROCESSING, "Transcribing", 0.0) is True
+    # The outgoing timer moves clear of the spinner that takes its place.
+    np.testing.assert_array_equal(pixels()[4:32, 32:60], timer[4:32, 8:36])
+    now[0] += overlay_module.TRANSITION_SECONDS
+    assert view.show(PROCESSING, "Transcribing", 0.3) is False
+    settled = pixels()
+
+    view.show(SUCCESS, SUCCESS_MESSAGE, 0.0)
+    now[0] += overlay_module.TRANSITION_SECONDS / 2
+    assert view.show(SUCCESS, SUCCESS_MESSAGE, 0.14) is True
+    halfway = pixels()
+    # Interrupting starts from the pixels on screen instead of jumping.
+    view.show(PROCESSING, "Transcribing", 0.0)
+    assert view._image.width == halfway.shape[1]
+    np.testing.assert_array_equal(pixels()[4:32, 12:110], halfway[4:32, 12:110])
+
+    now[0] += overlay_module.TRANSITION_SECONDS
+    assert view.show(PROCESSING, "Transcribing", 0.3) is False
+    np.testing.assert_array_equal(pixels(), settled)
+
+
+@pytest.mark.parametrize("state", [ERROR, RECOVERY])
+def test_failure_icon_pops_past_full_size_then_settles(state):
+    size = overlay_module.overlay_size(state, 0, 1)
+    font = overlay_module._load_font(1)
+
+    def icon_pixels(progress):
+        elapsed = (
+            overlay_module.ICON_DELAY_SECONDS
+            + progress * overlay_module.ICON_ENTRANCE_SECONDS[state]
+        )
+        image = overlay_module.render_pill(state, "", elapsed, [], size, 1, font, None)
+        return int((np.asarray(image)[4:32, 10:35, 0] > 100).sum())
+
+    peak = max(icon_pixels(step / 20) for step in range(21))
+    assert icon_pixels(0) == 0
+    assert peak > icon_pixels(1) > 0
+    assert icon_pixels(1) == icon_pixels(10)
+
+
+@pytest.mark.parametrize("scale", [1, 1.25, 1.5])
+def test_state_icons_share_the_same_edges(scale):
+    font = overlay_module._load_font(scale)
+
+    def icon_edges(state):
+        size = overlay_module.overlay_size(state, 0, scale)
+        image = overlay_module.render_pill(state, "", 9, [], size, scale, font, None)
+        row = np.asarray(image).max(axis=2, where=[True] * 3 + [False], initial=0)
+        columns = np.nonzero((row[:, : round(36 * scale)] > 58).any(axis=0))[0]
+        return columns.min() / scale, columns.max() / scale
+
+    expected = icon_edges(SUCCESS)
+    for state in (PROCESSING, ERROR, RECOVERY, overlay_module.CANCELLED):
+        assert icon_edges(state) == pytest.approx(expected, abs=2)
+
+
+def test_cancelled_x_is_not_redrawn_when_workers_finish():
+    now = [10.0]
+    overlay = RecordingOverlay(
+        FakeMaster(), view_factory=FakeView, clock=lambda: now[0]
+    )
+    overlay.request(overlay_module.CANCELLED, 1)
+    now[0] = 10.5
+    overlay.request(overlay_module.CANCELLED_DONE, 1)
+
+    assert overlay._view.shown[-1][2] == 0.5
+
+
+def test_cancelled_x_draws_up_slash_then_pauses_then_down_slash():
+    state = overlay_module.CANCELLED
+    size = overlay_module.overlay_size(state, 0, 1)
+    font = overlay_module._load_font(1)
+
+    def corners(progress):
+        elapsed = (
+            overlay_module.ICON_DELAY_SECONDS
+            + progress * overlay_module.ICON_ENTRANCE_SECONDS[state]
+        )
+        image = overlay_module.render_pill(state, "", elapsed, [], size, 1, font, None)
+        tips = {
+            "bottom left": (15, 25),
+            "top right": (29, 11),
+            "top left": (15, 11),
+            "bottom right": (29, 25),
+        }
+        return [
+            name
+            for name, (x, y) in tips.items()
+            if np.asarray(image)[y - 1 : y + 1, x - 1 : x + 1, 0].max() > 150
+        ]
+
+    assert corners(0) == []
+    assert corners(0.05) == ["bottom left"]
+    assert corners(0.4) == corners(0.6) == ["bottom left", "top right"]
+    assert corners(0.67) == ["bottom left", "top right", "top left"]
+    assert len(corners(1)) == 4
+
+
+def test_success_check_draws_itself_left_to_right():
+    size = overlay_module.overlay_size(SUCCESS, 0, 1)
+    font = overlay_module._load_font(1)
+    start = overlay_module.ICON_DELAY_SECONDS
+    duration = overlay_module.ICON_ENTRANCE_SECONDS[SUCCESS]
+
+    def green_columns(elapsed):
+        image = overlay_module.render_pill(
+            SUCCESS, "", elapsed, [], size, 1, font, None
+        )
+        red_green = np.asarray(image).astype(int)
+        return set(np.nonzero(red_green[..., 1] - red_green[..., 0] > 60)[1].tolist())
+
+    early = green_columns(start + duration / 10)
+    finished = green_columns(start + duration)
+    assert green_columns(start) == set()
+    assert early
+    assert max(early) < max(finished)
+    assert green_columns(start + duration * 5) == finished
+
+
+def test_result_transition_stops_redrawing_and_never_revives_a_hidden_pill():
+    overlay, master, views = make_overlay()
+    overlay.request(PROCESSING, session=1)
+    [view] = views
+    draw = view.show
+    transitioning = [True, True, False]
+    view.show = lambda *args: draw(*args) or transitioning.pop(0)
+
+    overlay.request(SUCCESS, session=1)
+    assert master.delays() == [overlay_module.TRANSITION_FRAME_MS, SUCCESS_HIDE_MS]
+    master.fire(overlay_module.TRANSITION_FRAME_MS)
+    master.fire(overlay_module.TRANSITION_FRAME_MS)
+    assert master.delays() == [SUCCESS_HIDE_MS]
+
+    transitioning[:] = [True]
+    overlay.request(ERROR, session=1, message="Transcription failed")
+    master.fire(overlay_module.ERROR_HIDE_MS)
+    drawn = len(view.shown)
+    master.fire(overlay_module.TRANSITION_FRAME_MS)
+    assert len(view.shown) == drawn
+    assert master.jobs == {}
 
 
 def test_state_change_clears_hover_but_redraw_keeps_it(monkeypatch):
@@ -634,6 +819,9 @@ def test_state_change_clears_hover_but_redraw_keeps_it(monkeypatch):
     view._scale = 1
     view._hover = "Cancel dictation"
     view._visible = True
+    view._message = ""
+    view._image = None
+    view._transition = None
     view._tooltip_job = None
     view._tooltip = None
     view._geometry = (0, 0, 170, 36)
@@ -644,12 +832,19 @@ def test_state_change_clears_hover_but_redraw_keeps_it(monkeypatch):
         overlay_module, "_primary_work_area", lambda _window: (0, 0, 1920, 1040)
     )
 
+    now = [0.0]
+    monkeypatch.setattr(overlay_module.time, "monotonic", lambda: now[0])
     view.show(RECORDING, "", 0.1)
     assert view._hover
     view.show(PROCESSING, overlay_module.PROCESSING_TRANSCRIBING, 0.0)
     assert not view._hover
+    # Labels resize the pill gradually; compare where each one settles.
+    now[0] += overlay_module.TRANSITION_SECONDS
+    view.show(PROCESSING, overlay_module.PROCESSING_TRANSCRIBING, 0.0)
     sized_for_both_stages = view._geometry[2:]
     view.show(PROCESSING, overlay_module.PROCESSING_CLEANING_UP, 0.0)
+    now[0] += overlay_module.TRANSITION_SECONDS
+    view.show(PROCESSING, overlay_module.PROCESSING_CLEANING_UP, 0.3)
     assert view._geometry[2:] == sized_for_both_stages
     label_width = max(
         view._font.getlength(label)
@@ -684,6 +879,9 @@ def test_pill_draws_and_resizes_a_real_windows_window(monkeypatch):
     view._scale = 1
     view._hover = None
     view._visible = True
+    view._message = ""
+    view._image = None
+    view._transition = None
     view._tooltip_job = None
     view._tooltip = None
     view._geometry = None

@@ -269,6 +269,12 @@ A timer left of the bars shows the recording time as `m:ss`. In the last 15
 seconds before `max_recording_duration`, it becomes an amber countdown (`15s`
 down to `1s`). The pill keeps one width for the whole recording.
 
+When the label changes, the old text blurs out as the new text sharpens, in
+about a quarter second. The icon fades over and the pill eases to its new width.
+On a successful copy, the check draws itself. A cancelled dictation draws its X
+in two slashes. The warning symbol for a failure pops in, swelling briefly before
+it settles. Timer ticks change instantly.
+
 | Session moment | Overlay |
 | --- | --- |
 | Preparing, or preparation cancelled before capture commits | No recording pill |
