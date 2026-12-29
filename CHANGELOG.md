@@ -12,7 +12,7 @@ Release versions are declared in `pyproject.toml`.
 ### Changed
 
 - The pill's text now blurs smoothly from one state to the next as the pill eases to its new width, the success check and cancelled X draw themselves, and the failure icon pops in.
-- The pill no longer draws lines between its text and buttons.
+- The pill no longer draws lines between its text and buttons, and its text is centered in the space between them.
 
 ## [0.2.19] - 2026-12-25
 

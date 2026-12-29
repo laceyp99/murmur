@@ -112,13 +112,18 @@ _PILL_HEIGHT = 36
 _RECORDING_PILL_WIDTH = 170
 # Waveform center measured from the left of a timer-less recording pill.
 _WAVEFORM_CENTER = 67
-# Space at the right edge for the X, past the padding after the text.
-_CANCEL_WIDTH = 38
 _ACTION_WIDTH = 36
 _BOTTOM_MARGIN = 16
 _TEXT_PADDING = 14
 _TEXT_ICON_SIZE = 16
-_TEXT_ICON_GAP = 8
+# Text is centered between the icon and the buttons or edge, so both gaps match.
+_TEXT_GAP = 14
+# Reserved right of the text. Buttons are smaller than their click areas, which
+# leaves most of the gap; the wider retry icon needs slightly more.
+_BUTTONS_WIDTH = {PROCESSING: _ACTION_WIDTH, RECOVERY: 2 * _ACTION_WIDTH + 2}
+# These center the timer between the pill's edge and the waveform.
+_TIMER_LEFT = 10.5
+_TIMER_GAP = 8
 _FONT_PIXELS = 13.5
 # The popping triangle swells about 13% past full size before settling.
 _POP_OVERSHOOT = 2.0
@@ -129,6 +134,8 @@ _X_STROKE_SHARE = 0.38
 _BLUR_RADIUS = 4
 # Room around the text for its blur; it stops short of the icon and buttons.
 _LABEL_MARGIN = 6
+# Closer to the edge, a fading area would cover the pill's rounded corners.
+_LABEL_MIN_LEFT = 8
 # Fading areas skip this much at the top and bottom to miss the rounded corners.
 _FADE_INSET = 4
 # Shapes are drawn this many times larger, then reduced to smooth their edges.
@@ -662,15 +669,10 @@ def overlay_size(state: str, text_width: int, scale: float) -> tuple[int, int]:
     """Return the pill's physical size for ``state``."""
     height = round(_PILL_HEIGHT * scale)
     if state == RECORDING:
-        # The timer sits left of the waveform, one icon gap away.
-        return round(
-            (_RECORDING_PILL_WIDTH + _TEXT_ICON_GAP) * scale + text_width
-        ), height
-    right = {
-        RECOVERY: _TEXT_ICON_GAP + 2 * _ACTION_WIDTH,
-        PROCESSING: _TEXT_PADDING + _CANCEL_WIDTH,
-    }.get(state, _TEXT_PADDING)
-    chrome = (_TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP + right) * scale
+        # The timer sits left of the waveform.
+        return round((_RECORDING_PILL_WIDTH + _TIMER_GAP) * scale + text_width), height
+    right = _BUTTONS_WIDTH.get(state, _TEXT_PADDING)
+    chrome = (_text_left(state) + right) * scale
     return round(chrome + text_width), height
 
 
@@ -876,31 +878,43 @@ def render_pill(
 
     image = image.reduce(_SUPERSAMPLE)
     if message:
-        _draw_text(image, state, message, _text_left(state) * scale, font)
+        left, right = _text_span(state, size[0], scale)
+        _draw_text(image, state, message, (left + right) / 2, font)
     return image
 
 
-def _text_left(state: str) -> int:
-    """Return where text starts, in logical pixels; the timer has no icon."""
+def _text_left(state: str) -> float:
+    """Return where the text area starts, in logical pixels; the timer has no icon."""
     if state == RECORDING:
-        return _TEXT_PADDING
-    return _TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP
+        return _TIMER_LEFT
+    return _TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_GAP
+
+
+def _text_span(state: str, width: int, scale: float) -> tuple[float, float]:
+    """Return the text area's left and right in a pill of ``width``."""
+    left = _text_left(state) * scale
+    # Everything but the text has a fixed width, so the rest is the text area.
+    return left, width - overlay_size(state, 0, scale)[0] + left
 
 
 def _draw_text(
     image: Image.Image,
     state: str,
     message: str,
-    x: float,
+    center_x: float,
     font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
 ) -> None:
     # The countdown ("15s") is amber; the timer ("0:42") is not.
     countdown = state == RECORDING and message.endswith("s")
+    # Center the capitals, not the font's full line, which sits visibly low. A
+    # whole-pixel baseline keeps letters crisp.
+    capital_height = -font.getbbox("H", anchor="ls")[1]
+    baseline = round((image.height + capital_height) / 2)
     # The font smooths itself, so text is drawn at final size to stay crisp.
     ImageDraw.Draw(image).text(
-        (x, image.height / 2),
+        (center_x, baseline),
         message,
-        anchor="lm",
+        anchor="ms",
         fill=_ERROR_COLOR if countdown else _ICON_COLOR,
         font=font,
     )
@@ -910,10 +924,9 @@ def _label_box(
     state: str, size: tuple[int, int], scale: float
 ) -> tuple[int, int, int, int]:
     """Return the text area, including room for blur, inside a pill of ``size``."""
-    text_left = _text_left(state)
-    # Everything but the text has a fixed width, so the rest is the text area.
-    text_right = size[0] - overlay_size(state, 0, scale)[0] + text_left * scale
-    left = round((text_left - _LABEL_MARGIN) * scale)
+    text_left, text_right = _text_span(state, size[0], scale)
+    # The timer starts close to the edge, so stay clear of the rounded corner.
+    left = round(max(text_left / scale - _LABEL_MARGIN, _LABEL_MIN_LEFT) * scale)
     # A pill still growing from a narrower state may have no room for text yet.
     # Keep one pixel, because blurring an empty image crashes Pillow 10.
     right = max(left + 1, round(text_right + _LABEL_MARGIN * scale))
@@ -955,7 +968,8 @@ def _draw_label(
     """Draw only the text area of a pill of ``size``."""
     left, top, right, bottom = _label_box(state, size, scale)
     label = Image.new("RGB", (right - left, bottom - top), _PILL_COLOR)
-    _draw_text(label, state, message, _text_left(state) * scale - left, font)
+    text_left, text_right = _text_span(state, size[0], scale)
+    _draw_text(label, state, message, (text_left + text_right) / 2 - left, font)
     return label
 
 

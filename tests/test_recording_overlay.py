@@ -483,9 +483,9 @@ def test_overlay_size_fits_each_state_and_scale():
 
     # The timer adds its text and one gap to the left of the waveform.
     assert recording == (170 + 8 + 32, 36)
-    # Spinner and label on the left, then the cancel button.
-    assert processing == (2 * 14 + 16 + 8 + 38 + 80, 36)
-    assert success == (2 * 14 + 16 + 8 + 120, 36)
+    # Spinner, a gap, and the label, then the cancel button.
+    assert processing == (14 + 16 + 14 + 80 + 36, 36)
+    assert success == (14 + 16 + 14 + 120 + 14, 36)
     assert overlay_module.overlay_size(RECORDING, 48, 1.5) == (315, 54)
 
 
@@ -706,7 +706,7 @@ def test_label_change_starts_from_screen_and_settles_on_new_label(monkeypatch):
     timer = pixels()
     assert view.show(PROCESSING, "Transcribing", 0.0) is True
     # The outgoing timer moves clear of the spinner that takes its place.
-    np.testing.assert_array_equal(pixels()[4:32, 32:60], timer[4:32, 8:36])
+    np.testing.assert_array_equal(pixels()[4:32, 38:66], timer[4:32, 8:36])
     now[0] += overlay_module.TRANSITION_SECONDS
     assert view.show(PROCESSING, "Transcribing", 0.3) is False
     settled = pixels()
@@ -742,6 +742,48 @@ def test_failure_icon_pops_past_full_size_then_settles(state):
     assert icon_pixels(0) == 0
     assert peak > icon_pixels(1) > 0
     assert icon_pixels(1) == icon_pixels(10)
+
+
+@pytest.mark.parametrize("scale", [1, 1.25, 1.5, 2])
+@pytest.mark.parametrize(
+    ("state", "message", "widest"),
+    [
+        (RECORDING, "0:12", "00:00"),
+        (RECORDING, "15s", "00:00"),
+        (PROCESSING, "Transcribing", "Transcribing"),
+        (PROCESSING, "Cleaning up", "Transcribing"),
+        (SUCCESS, SUCCESS_MESSAGE, SUCCESS_MESSAGE),
+        (ERROR, "Transcription failed", "Transcription failed"),
+        (overlay_module.CANCELLED, "Cancelled", "Cancelled"),
+        (RECOVERY, "Couldn't copy", "Couldn't copy"),
+        (RECOVERY, "Retry failed", "Couldn't copy"),
+    ],
+)
+def test_text_is_centered_between_its_neighbors(state, message, widest, scale):
+    font = overlay_module._load_font(scale)
+    size = overlay_module.overlay_size(state, math.ceil(font.getlength(widest)), scale)
+
+    def draw(text):
+        image = overlay_module.render_pill(
+            state, text, 9, [0.5] * HISTORY_BARS, size, scale, font, None
+        )
+        return np.asarray(image).astype(int)
+
+    without_text = draw("")
+    text = np.abs(draw(message) - without_text).max(axis=2) > 40
+    columns = np.nonzero(text.any(axis=0))[0]
+    # Icons, bars, and buttons; the pill itself is darker than 58.
+    neighbors = np.nonzero((without_text[..., :3].max(axis=2) > 58).any(axis=0))[0]
+    before = neighbors[neighbors < columns[0]]
+    after = neighbors[neighbors > columns[-1]]
+    left_gap = columns[0] - (before.max() + 1 if before.size else 0)
+    right_gap = (after.min() if after.size else size[0]) - columns[-1] - 1
+    assert left_gap / scale == pytest.approx(right_gap / scale, abs=2.5)
+
+    # The first character is a capital or digit, so it spans the capital height.
+    first = text[:, columns[0] : columns[0] + int(font.getlength(message[0]) * 0.8)]
+    rows = np.nonzero(first.any(axis=1))[0]
+    assert rows[0] == pytest.approx(size[1] - 1 - rows[-1], abs=1.5)
 
 
 @pytest.mark.parametrize("scale", [1, 1.25, 1.5])
@@ -928,7 +970,7 @@ def test_pill_draws_and_resizes_a_real_windows_window(monkeypatch):
     try:
         for state, expected in (
             (RECORDING, (853, 988, 1066, 1024)),
-            (PROCESSING, (878, 988, 1042, 1024)),
+            (PROCESSING, (883, 988, 1037, 1024)),
         ):
             view.show(state, "", 0.0, [0.5] * HISTORY_BARS)
             rect = wintypes.RECT()
