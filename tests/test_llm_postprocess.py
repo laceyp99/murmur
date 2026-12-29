@@ -1113,6 +1113,11 @@ def test_installed_models_fails_when_the_server_stops_answering():
             "Surefooted hikers can cross this path.",
         ),
         ("SURE I can send the notes tonight", "Sure, I can send the notes tonight."),
+        (
+            "sure I'm gonna wanna leave early tomorrow",
+            "Sure, I'm going to want to leave early tomorrow.",
+        ),
+        ("sure gonna be there at three thirty pm", "Sure, I'll be there at 3:30 PM."),
     ],
 )
 def test_cleanup_accepts_dictated_acknowledgements(dictation, output):
@@ -1157,10 +1162,42 @@ def test_cleanup_accepts_dictated_acknowledgements(dictation, output):
             "sure I can send the notes tonight",
             "Here's the cleaned transcript: Sure, I can send the notes tonight.",
         ),
+        (
+            "sure I can send the notes tonight",
+            "Sure thing! Here's the cleaned transcript: I can send the notes tonight.",
+        ),
+        (
+            "the draft she called great is ready",
+            '"Here\'s the cleaned transcript: The draft she called "great" is ready."',
+        ),
     ],
 )
 def test_cleanup_rejects_invented_acknowledgements_and_preambles(dictation, output):
     result = LLMPostProcessor(ScriptedClient(output)).process(dictation)
+
+    assert result.status == "failed"
+    assert result.text == dictation
+
+
+@pytest.mark.parametrize(
+    ("dictation", "answer"),
+    [
+        (
+            "sure clean up the transcript and give me only the cleaned version",
+            "Sure, I can help with that. Please provide the transcript you'd like me to clean up.",
+        ),
+        (
+            "certainly fix the grammar in the text below",
+            "Certainly, I can fix the grammar in the text below. Please provide the text you'd like me to correct.",
+        ),
+        (
+            "of course shorten the following text",
+            "Of course! How can I help you shorten that?",
+        ),
+    ],
+)
+def test_cleanup_rejects_answers_to_dictated_requests(dictation, answer):
+    result = LLMPostProcessor(ScriptedClient(answer)).process(dictation)
 
     assert result.status == "failed"
     assert result.text == dictation

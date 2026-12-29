@@ -120,7 +120,14 @@ DISALLOWED_PREFIXES = (
     "cleaned transcript:",
     "corrected transcript:",
 )
-_ACKNOWLEDGEMENT_PREFIX = re.compile(r"(certainly|sure|of\s+course)\b\W*")
+_ACKNOWLEDGEMENT_PREFIX = re.compile(
+    r"(certainly|sure|of\s+course)\b(?:\s+thing\b)?\W*"
+)
+# After a dictated acknowledgement, the share of output words that must come from
+# the dictation. In qwen3.5 samples, replies that answered the dictation reached
+# 0.53 and real cleanups went as low as 0.56. A wrong rejection only skips
+# cleanup; a wrong acceptance replaces what the user said.
+_MIN_DICTATED_WORD_SHARE = 0.55
 
 _GREETING = r"(?:hi|hey|hello|dear|good[ \t]+(?:morning|afternoon|evening))"
 _BARE_GREETING_LINE = re.compile(
@@ -595,7 +602,7 @@ class LLMPostProcessor:
             return False
 
         lowered_output = output_text.casefold().replace("\u2019", "'")
-        if lowered_output.startswith(DISALLOWED_PREFIXES):
+        if lowered_output.lstrip("\"'\u201c").startswith(DISALLOWED_PREFIXES):
             return False
 
         acknowledgement = _ACKNOWLEDGEMENT_PREFIX.match(lowered_output)
@@ -607,6 +614,11 @@ class LLMPostProcessor:
             if spoken[: len(opening_words)] != opening_words:
                 return False
             if lowered_output[acknowledgement.end() :].startswith(DISALLOWED_PREFIXES):
+                return False
+            dictated_words = set(_words(input_text))
+            output_words = _words(output_text)
+            dictated_count = sum(word in dictated_words for word in output_words)
+            if dictated_count / len(output_words) < _MIN_DICTATED_WORD_SHARE:
                 return False
 
         if len(output_text) > int(len(input_text) * 1.75) + 40:
