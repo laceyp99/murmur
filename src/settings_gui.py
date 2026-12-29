@@ -315,7 +315,7 @@ _settings_thread: threading.Thread | None = None
 _settings_thread_lock = threading.Lock()
 _overlay_unavailable = False
 # Fits the longest number setting label.
-_NUMBER_LABEL_WIDTH = 170
+_NUMBER_LABEL_WIDTH = 180
 _INVALID_BORDER = ("#C62828", "#EF5350")
 # Startup notice banner colors as (light, dark) pairs.
 _NOTICE_FILL = ("#FFF4D6", "#3A2C13")
@@ -330,7 +330,7 @@ _METER_LIT: dict[Zone, tuple[str, str]] = {
     "red": ("#C62828", "#EF5350"),
 }
 _METER_UNLIT = TRACK
-_METER_DISABLED = ("gray80", "gray23")
+_METER_DISABLED = ("#E4EAF2", "#18212E")  # between TRACK and PANEL
 _METER_SCALE_TEXT = ("gray40", "gray60")
 _METER_BAR_HEIGHT = 8
 _METER_SCALE_GAP = 3
@@ -1951,13 +1951,13 @@ class SettingsWindow:
 
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=12)
-        # A shared label width starts every slider at the same x position.
-        frame.grid_columnconfigure(0, minsize=_NUMBER_LABEL_WIDTH)
         frame.grid_columnconfigure(2, weight=1)
 
-        ctk.CTkLabel(frame, text=setting.label, anchor="w").grid(
-            row=0, column=0, sticky="w"
-        )
+        # A shared label width starts every slider at the same x position. Set it
+        # on the label because CustomTkinter does not scale a column's minsize.
+        ctk.CTkLabel(
+            frame, text=setting.label, anchor="w", width=_NUMBER_LABEL_WIDTH
+        ).grid(row=0, column=0, sticky="w")
 
         def on_slider(value: float) -> None:
             entry_var.set(str(normalize_value(value, setting)))
@@ -1998,10 +1998,18 @@ class SettingsWindow:
             except NumericSettingError:
                 entry.configure(border_color=_INVALID_BORDER)
                 return
-            slider_var.set(parsed_value)
+            # A drag has already moved the slider, so don't redraw it here.
+            if normalize_value(slider_var.get(), setting) != parsed_value:
+                slider_var.set(parsed_value)
             entry.configure(border_color=entry_border)
 
+        def show_saved_value(_event: tk.Event) -> None:
+            """Replace an out-of-range entry with the value Save would store."""
+            with contextlib.suppress(NumericSettingError):
+                entry_var.set(str(parse_numeric_text(entry_var.get(), setting)))
+
         entry_var.trace_add("write", on_entry_change)
+        entry.bind("<FocusOut>", show_saved_value)
         if setting.help_text:
             ctk.CTkLabel(
                 frame,
