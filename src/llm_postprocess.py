@@ -6,6 +6,7 @@ import re
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from itertools import groupby
 from math import ceil
 from typing import Any, Literal
 
@@ -119,7 +120,7 @@ DISALLOWED_PREFIXES = (
     "cleaned transcript:",
     "corrected transcript:",
 )
-_ACKNOWLEDGEMENT_PREFIX = re.compile(r"(?:certainly|sure|of\s+course)\b[\s,.!:;]*")
+_ACKNOWLEDGEMENT_PREFIX = re.compile(r"(certainly|sure|of\s+course)\b\W*")
 
 _GREETING = r"(?:hi|hey|hello|dear|good[ \t]+(?:morning|afternoon|evening))"
 _BARE_GREETING_LINE = re.compile(
@@ -573,13 +574,15 @@ class LLMPostProcessor:
         normalized_text = re.sub(r"\n\s*\n+", "\n\n", normalized_text).strip()
 
         quote_pairs = (('"', '"'), ("'", "'"), ("“", "”"))
+        # Apostrophes inside words ("I'm") are not quote marks.
+        inner_text = re.sub(r"(?<=\w)'(?=\w)", "", normalized_text[1:-1])
         for opening_quote, closing_quote in quote_pairs:
             if (
                 normalized_text.startswith(opening_quote)
                 and normalized_text.endswith(closing_quote)
                 and len(normalized_text) >= 2
-                and opening_quote not in normalized_text[1:-1]
-                and closing_quote not in normalized_text[1:-1]
+                and opening_quote not in inner_text
+                and closing_quote not in inner_text
             ):
                 normalized_text = normalized_text[1:-1].strip()
                 break
@@ -591,14 +594,16 @@ class LLMPostProcessor:
         if not output_text:
             return False
 
-        lowered_output = output_text.casefold()
+        lowered_output = output_text.casefold().replace("’", "'")
         if lowered_output.startswith(DISALLOWED_PREFIXES):
             return False
 
         acknowledgement = _ACKNOWLEDGEMENT_PREFIX.match(lowered_output)
         if acknowledgement:
             spoken = [word for word in _words(input_text) if word not in _FILLER_WORDS]
-            opening_words = _words(acknowledgement.group())
+            # Cleanup removes stutters, so "of of course" still counts as spoken.
+            spoken = [word for word, _ in groupby(spoken)]
+            opening_words = _words(acknowledgement.group(1))
             if spoken[: len(opening_words)] != opening_words:
                 return False
             if lowered_output[acknowledgement.end() :].startswith(DISALLOWED_PREFIXES):

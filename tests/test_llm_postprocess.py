@@ -1101,6 +1101,10 @@ def test_installed_models_fails_when_the_server_stops_answering():
             "Of course, I can send the notes tonight.",
         ),
         (
+            "of of course I can send the the notes tonight",
+            "Of course, I can send the notes tonight.",
+        ),
+        (
             "surely we can send the the notes tonight",
             "Surely we can send the notes tonight.",
         ),
@@ -1136,6 +1140,10 @@ def test_cleanup_accepts_dictated_acknowledgements(dictation, output):
         (
             "sure I can send the notes tonight",
             "Sure, here's the cleaned transcript: I can send the notes tonight.",
+        ),
+        (
+            "sure I can send the notes tonight",
+            "Sure - here’s the cleaned transcript: I can send the notes tonight.",
         ),
         (
             "certainly I can send the notes tonight",
@@ -1182,6 +1190,7 @@ def test_cleanup_preserves_separate_quoted_phrases(output):
         ("'Hello, world.'", "Hello, world."),
         ("“Hello, world.”", "Hello, world."),
         ('"I\'m ready."', "I'm ready."),
+        ("'I'm ready.'", "I'm ready."),
     ],
 )
 def test_cleanup_still_strips_unambiguous_wrapper_quotes(output, expected):
