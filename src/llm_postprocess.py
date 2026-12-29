@@ -124,9 +124,10 @@ _ACKNOWLEDGEMENT_PREFIX = re.compile(
     r"(certainly|sure|of\s+course)\b(?:\s+thing\b)?\W*"
 )
 # After a dictated acknowledgement, the share of output words that must come from
-# the dictation. In qwen3.5 samples, replies that answered the dictation reached
-# 0.53 and real cleanups went as low as 0.56. A wrong rejection only skips
-# cleanup; a wrong acceptance replaces what the user said.
+# the dictation. In qwen3.5:4b samples, replies that answered the dictation
+# reached 0.53 and correct cleanups went as low as 0.56. Answers that repeat the
+# request can score higher and still pass. A wrong rejection only skips cleanup;
+# a wrong acceptance replaces what the user said.
 _MIN_DICTATED_WORD_SHARE = 0.55
 
 _GREETING = r"(?:hi|hey|hello|dear|good[ \t]+(?:morning|afternoon|evening))"
@@ -601,13 +602,18 @@ class LLMPostProcessor:
         if not output_text:
             return False
 
+        # Compare without curly apostrophes or an opening quote mark.
+        dictated_words = _words(input_text.replace("\u2019", "'"))
         lowered_output = output_text.casefold().replace("\u2019", "'")
-        if lowered_output.lstrip("\"'\u201c").startswith(DISALLOWED_PREFIXES):
+        lowered_output = lowered_output.lstrip("\"'\u201c")
+        if lowered_output.startswith(DISALLOWED_PREFIXES):
             return False
 
         acknowledgement = _ACKNOWLEDGEMENT_PREFIX.match(lowered_output)
         if acknowledgement:
-            spoken = [word for word in _words(input_text) if word not in _FILLER_WORDS]
+            # A dictated "quote" becomes a quote mark, so it is skipped like filler.
+            ignored_words = _FILLER_WORDS | {"quote"}
+            spoken = [word for word in dictated_words if word not in ignored_words]
             # Cleanup removes stutters, so "of of course" still counts as spoken.
             spoken = [word for word, _ in groupby(spoken)]
             opening_words = _words(acknowledgement.group(1))
@@ -615,8 +621,7 @@ class LLMPostProcessor:
                 return False
             if lowered_output[acknowledgement.end() :].startswith(DISALLOWED_PREFIXES):
                 return False
-            dictated_words = set(_words(input_text))
-            output_words = _words(output_text)
+            output_words = _words(lowered_output)
             dictated_count = sum(word in dictated_words for word in output_words)
             if dictated_count / len(output_words) < _MIN_DICTATED_WORD_SHARE:
                 return False

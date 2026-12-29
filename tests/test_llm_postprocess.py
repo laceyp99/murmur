@@ -1118,6 +1118,14 @@ def test_installed_models_fails_when_the_server_stops_answering():
             "Sure, I'm going to want to leave early tomorrow.",
         ),
         ("sure gonna be there at three thirty pm", "Sure, I'll be there at 3:30 PM."),
+        (
+            "sure I'm gonna say it's fine",
+            "Sure, I\u2019m going to say it\u2019s fine.",
+        ),
+        (
+            "quote sure unquote she said and then she left",
+            '"Sure," she said, and then she left.',
+        ),
     ],
 )
 def test_cleanup_accepts_dictated_acknowledgements(dictation, output):
@@ -1169,6 +1177,14 @@ def test_cleanup_accepts_dictated_acknowledgements(dictation, output):
         (
             "the draft she called great is ready",
             '"Here\'s the cleaned transcript: The draft she called "great" is ready."',
+        ),
+        (
+            "the draft she called great is ready",
+            '"Sure! The draft she called "great" is ready."',
+        ),
+        (
+            "sure the draft she called great is ready",
+            '"Sure, here\'s the cleaned transcript: The draft she called "great" is ready."',
         ),
     ],
 )
