@@ -133,7 +133,6 @@ _DANGER_BUTTON: dict[str, Any] = {
 
 _INVALID_RESTART_COMPARE_VALUE = object()
 _APP_DISPLAY_NAME = "murmur"
-_SETTINGS_TITLE = "murmur settings"
 _SETTINGS_WINDOW_GEOMETRY = "760x700"
 _SETTINGS_WINDOW_MIN_SIZE = (700, 640)
 _IMAGE_ICON = 1
@@ -838,7 +837,7 @@ class SettingsWindow:
         self._owns_root = master is None
 
         self.root = ctk.CTk() if self._owns_root else ctk.CTkToplevel(master)
-        self.root.title(_SETTINGS_TITLE)
+        self.root.title(_APP_DISPLAY_NAME)
         self.root.geometry(_SETTINGS_WINDOW_GEOMETRY)
         self.root.minsize(*_SETTINGS_WINDOW_MIN_SIZE)
         self.root.protocol("WM_DELETE_WINDOW", self._close)
@@ -885,7 +884,7 @@ class SettingsWindow:
 
         ctk.CTkLabel(
             header,
-            text=_SETTINGS_TITLE,
+            text="Settings",
             font=ctk.CTkFont(size=24, weight="bold"),
         ).grid(row=0, column=1, sticky="w")
         self._add_update_controls(header)
