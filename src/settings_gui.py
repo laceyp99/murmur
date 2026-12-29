@@ -1248,9 +1248,9 @@ class SettingsWindow:
             table.grid(row=row, column=0, sticky="ew", padx=16)
             row += 1
             for column, heading in enumerate(("Setting", "Saved value", "Now")):
-                ctk.CTkLabel(table, text=heading, text_color="gray60", anchor="w").grid(
-                    row=0, column=column, sticky="w", padx=(0, 18)
-                )
+                ctk.CTkLabel(
+                    table, text=heading, text_color=("gray35", "gray70"), anchor="w"
+                ).grid(row=0, column=column, sticky="w", padx=(0, 18))
             mono = ctk.CTkFont(family="Consolas", size=12)
             for index, repair in enumerate(notice.repairs, start=1):
                 ctk.CTkLabel(table, text=repair.label, anchor="w").grid(
@@ -1276,7 +1276,7 @@ class SettingsWindow:
             ctk.CTkLabel(
                 dialog,
                 text="\n".join(notes),
-                text_color="gray70",
+                text_color=("gray35", "gray70"),
                 anchor="w",
                 justify="left",
                 wraplength=460,

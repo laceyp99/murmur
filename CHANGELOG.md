@@ -15,6 +15,10 @@ Release versions are declared in `pyproject.toml`.
 - The Settings title bar now says just **murmur**, and the heading beside the logo says **Settings**.
 - Number settings line up in one row, with a glowing slider between its lowest and highest values. A value that isn't a number gets a red border as you type.
 
+### Fixed
+
+- In Windows light mode, the **Details** window for repaired settings now has readable column headings and notes, including the name of your backup file.
+
 ## [0.2.20] - 2026-12-28
 
 ### Changed
