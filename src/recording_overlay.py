@@ -65,7 +65,9 @@ NOTICE_HIDE_MS = 5000
 ANIMATION_FRAME_MS = 40
 # A label change blurs from the old text to the new, at a smoother frame rate.
 TRANSITION_SECONDS = 0.28
-TRANSITION_FRAME_MS = 16
+# Windows timers tick every 15.6 ms. A shorter delay lands on the next tick, about
+# 60 frames per second; 16 ms would just miss it and halve that.
+TRANSITION_FRAME_MS = 10
 # A result icon makes its entrance once the previous icon has mostly faded.
 ICON_DELAY_SECONDS = 0.09
 
