@@ -53,6 +53,15 @@ from .settings_schema import (
     parse_numeric_text,
     settings_for_tab,
 )
+from .settings_theme import (
+    LINE,
+    PANEL,
+    PRIMARY_BUTTON,
+    TRACK,
+    SignalSlider,
+    apply_theme,
+    style_selected_tab,
+)
 from .shortcut import ShortcutCapture, display_shortcut, shortcut_warning
 from .statistics_view import (
     MUTED_TEXT,
@@ -320,10 +329,9 @@ _METER_LIT: dict[Zone, tuple[str, str]] = {
     "yellow": ("#C99A06", "#E8B923"),
     "red": ("#C62828", "#EF5350"),
 }
-_METER_UNLIT = ("gray74", "gray30")
+_METER_UNLIT = TRACK
 _METER_DISABLED = ("gray80", "gray23")
 _METER_SCALE_TEXT = ("gray40", "gray60")
-_METER_BACKGROUND = ("gray86", "gray17")  # the General tab's fill
 _METER_BAR_HEIGHT = 8
 _METER_SCALE_GAP = 3
 _METER_POLL_MS = 50
@@ -505,11 +513,11 @@ def _process_ui_request(
 
 def _configure_customtkinter() -> None:
     ctk.set_appearance_mode("system")
-    ctk.set_default_color_theme("blue")
+    apply_theme()
 
 
 class _CenteredOptionMenu(ctk.CTkOptionMenu):
-    """Option menu whose arrow sits in the middle of its darker square."""
+    """Option menu whose arrow sits in the middle of its square."""
 
     def _draw(self, no_color_updates: bool = False) -> None:
         super()._draw(no_color_updates)
@@ -907,7 +915,9 @@ class SettingsWindow:
         if self._hotkeys:
             self._show_hotkey_status(self.config.hotkey, self._hotkeys[0].active_hotkey)
 
-        self.tabs = ctk.CTkTabview(self.root)
+        self.tabs = ctk.CTkTabview(
+            self.root, command=lambda: style_selected_tab(self.tabs)
+        )
         self.tabs.grid(row=tabs_row, column=0, sticky="nsew", padx=24, pady=8)
         tab_contents = {}
         for tab_name in TAB_ORDER:
@@ -916,7 +926,7 @@ class SettingsWindow:
             tab.grid_rowconfigure(0, weight=1)
             content = ctk.CTkScrollableFrame(
                 tab,
-                fg_color=("gray86", "gray17"),
+                fg_color=PANEL,
             )
             if sys.platform == "win32":
                 # CTk scrolls 20 units per wheel notch; no public speed option exists.
@@ -924,6 +934,7 @@ class SettingsWindow:
             content.grid(row=0, column=0, sticky="nsew")
             content.grid_columnconfigure(0, weight=1)
             tab_contents[tab_name] = content
+        style_selected_tab(self.tabs)
 
         self.hotkey_var = tk.StringVar(master=self.root, value=self.config.hotkey)
         self.model_var = tk.StringVar(
@@ -1083,7 +1094,7 @@ class SettingsWindow:
             delete=self._purge_training_data,
         )
 
-        ctk.CTkFrame(privacy, height=1, fg_color=("gray65", "gray35")).grid(
+        ctk.CTkFrame(privacy, height=1, fg_color=LINE).grid(
             row=2, column=0, sticky="ew", padx=16, pady=8
         )
         for row, key in enumerate(("diagnostic_logging", "diagnostic_debug"), start=3):
@@ -1118,7 +1129,9 @@ class SettingsWindow:
         ctk.CTkButton(button_bar, text="Cancel", command=self._close).grid(
             row=0, column=1, padx=(0, 8)
         )
-        ctk.CTkButton(button_bar, text="Save", command=self._save).grid(row=0, column=2)
+        ctk.CTkButton(
+            button_bar, text="Save", command=self._save, **PRIMARY_BUTTON
+        ).grid(row=0, column=2)
 
     def _show_hotkey_status(
         self,
@@ -1188,6 +1201,7 @@ class SettingsWindow:
                 width=0,
                 height=24,
                 fg_color="transparent",
+                border_width=0,
                 hover_color=_NOTICE_HOVER,
                 text_color=_NOTICE_ACCENT,
                 font=ctk.CTkFont(size=12, underline=True),
@@ -1742,7 +1756,7 @@ class SettingsWindow:
     def _draw_microphone_meter(self, level: float, *, disabled: bool) -> None:
         canvas = self.microphone_meter
         side = 1 if ctk.get_appearance_mode() == "Dark" else 0
-        canvas.configure(background=_METER_BACKGROUND[side])
+        canvas.configure(background=PANEL[side])
         width = max(canvas.winfo_width(), METER_SEGMENTS * 3)
         gap = 2
         segment = (width - gap * (METER_SEGMENTS - 1)) / METER_SEGMENTS
@@ -1959,7 +1973,7 @@ class SettingsWindow:
                 font=ctk.CTkFont(size=11),
                 text_color=("gray35", "gray70"),
             ).grid(row=0, column=column, padx=4)
-        ctk.CTkSlider(
+        SignalSlider(
             frame,
             from_=setting.min_value,
             to=setting.max_value,
@@ -1968,7 +1982,13 @@ class SettingsWindow:
             command=on_slider,
         ).grid(row=0, column=2, sticky="ew")
 
-        entry = ctk.CTkEntry(frame, textvariable=entry_var, width=72, justify="right")
+        entry = ctk.CTkEntry(
+            frame,
+            textvariable=entry_var,
+            width=72,
+            justify="right",
+            font=ctk.CTkFont(size=14, weight="bold"),
+        )
         entry.grid(row=0, column=4, sticky="e", padx=(4, 0))
         entry_border = entry.cget("border_color")
 
