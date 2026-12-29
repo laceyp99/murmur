@@ -70,10 +70,11 @@ flowchart LR
 | Data Privacy | Diagnostics, training data and separate delete actions | Diagnostic changes apply on save. Training data settings apply to subsequent finalizations. Deletion is immediate after confirmation. |
 | Statistics | Local collection, refresh, CSV export, delete session history | Collection changes apply to the next session. Existing sessions retain their start-time choice. History is shared across worktrees under the same Windows account. |
 
-Numeric controls have both a slider and an editable number field. Values are
-clamped to the configured bounds when displayed or saved. Non-numeric or
-non-finite input blocks Save, restores that field's persisted value in the UI,
-and leaves `config.json` unchanged. Reset controls change only the current UI
+Numeric controls have both a slider, labeled with its minimum and maximum, and an
+editable number field. Values are clamped to the configured bounds when displayed
+or saved. Non-numeric or non-finite input turns the field's border red while you
+type. It also blocks Save, restores that field's persisted value in the UI, and
+leaves `config.json` unchanged. Reset controls change only the current UI
 state until Save is pressed.
 
 Use Settings for normal configuration changes. It checks entries before saving

@@ -305,6 +305,9 @@ _ollama_connection_test_results = queue.Queue()
 _settings_thread: threading.Thread | None = None
 _settings_thread_lock = threading.Lock()
 _overlay_unavailable = False
+# Fits the longest number setting label.
+_NUMBER_LABEL_WIDTH = 170
+_INVALID_BORDER = ("#C62828", "#EF5350")
 # Startup notice banner colors as (light, dark) pairs.
 _NOTICE_FILL = ("#FFF4D6", "#3A2C13")
 _NOTICE_BORDER = ("#B7791F", "#A87928")
@@ -1934,53 +1937,51 @@ class SettingsWindow:
 
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=12)
-        frame.grid_columnconfigure(1, weight=1)
+        # A shared label width starts every slider at the same x position.
+        frame.grid_columnconfigure(0, minsize=_NUMBER_LABEL_WIDTH)
+        frame.grid_columnconfigure(2, weight=1)
 
         ctk.CTkLabel(frame, text=setting.label, anchor="w").grid(
             row=0, column=0, sticky="w"
         )
-        value_label = ctk.CTkLabel(frame, text=f"Current: {current_value}")
-        value_label.grid(row=0, column=2, sticky="e", padx=(12, 0))
 
         def on_slider(value: float) -> None:
-            rounded_value = normalize_value(value, setting)
-            entry_var.set(str(rounded_value))
-            value_label.configure(text=f"Current: {rounded_value}")
+            entry_var.set(str(normalize_value(value, setting)))
 
         assert isinstance(setting.min_value, int)
         assert isinstance(setting.max_value, int)
-        slider = ctk.CTkSlider(
+        for column, bound in ((1, setting.min_value), (3, setting.max_value)):
+            ctk.CTkLabel(
+                frame,
+                text=str(bound),
+                width=34,
+                anchor="e" if column == 1 else "w",
+                font=ctk.CTkFont(size=11),
+                text_color=("gray35", "gray70"),
+            ).grid(row=0, column=column, padx=4)
+        ctk.CTkSlider(
             frame,
             from_=setting.min_value,
             to=setting.max_value,
             number_of_steps=_slider_number_of_steps(setting),
             variable=slider_var,
             command=on_slider,
-        )
-        slider.grid(row=1, column=1, sticky="ew", padx=(16, 12), pady=(6, 0))
+        ).grid(row=0, column=2, sticky="ew")
+
+        entry = ctk.CTkEntry(frame, textvariable=entry_var, width=72, justify="right")
+        entry.grid(row=0, column=4, sticky="e", padx=(4, 0))
+        entry_border = entry.cget("border_color")
 
         def on_entry_change(*_args: str) -> None:
             try:
                 parsed_value = parse_numeric_text(entry_var.get(), setting)
             except NumericSettingError:
-                value_label.configure(text="Current: invalid")
+                entry.configure(border_color=_INVALID_BORDER)
                 return
             slider_var.set(parsed_value)
-            value_label.configure(text=f"Current: {parsed_value}")
+            entry.configure(border_color=entry_border)
 
         entry_var.trace_add("write", on_entry_change)
-        ctk.CTkEntry(frame, textvariable=entry_var, width=88).grid(
-            row=1, column=2, sticky="e", pady=(6, 0)
-        )
-        ctk.CTkLabel(
-            frame,
-            text=(
-                f"Min {setting.min_value:g} | Max {setting.max_value:g} | "
-                f"Default {setting.default}"
-            ),
-            anchor="w",
-            text_color=("gray35", "gray70"),
-        ).grid(row=2, column=1, sticky="w", padx=(16, 0), pady=(4, 0))
         if setting.help_text:
             ctk.CTkLabel(
                 frame,
@@ -1988,10 +1989,8 @@ class SettingsWindow:
                 anchor="w",
                 justify="left",
                 text_color=("gray35", "gray70"),
-                wraplength=520,
-            ).grid(
-                row=3, column=1, columnspan=2, sticky="ew", padx=(16, 0), pady=(4, 0)
-            )
+                wraplength=620,
+            ).grid(row=1, column=0, columnspan=5, sticky="w", pady=(4, 0))
 
     def _collect_numeric_values(self) -> dict[str, int] | None:
         numeric_values = {}
