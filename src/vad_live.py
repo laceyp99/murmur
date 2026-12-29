@@ -130,13 +130,12 @@ class LiveVADSegmentationWorker:
             return self._last_error
 
     def _run(self) -> None:
-        while True:
+        while not self.is_degraded():
             try:
                 audio_block = self._queue.get(timeout=self.queue_timeout_seconds)
             except Empty:
-                if self._running:
-                    continue
-                break
+                # Only the stop marker orders the flush after all accepted blocks.
+                continue
 
             if self._cancelled.is_set():
                 self._clear_pending_audio_state()

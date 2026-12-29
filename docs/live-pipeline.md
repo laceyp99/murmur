@@ -122,7 +122,9 @@ but ignores partial live output during finalization.
 Stopping is deliberately ordered: the recorder is stopped first, then live VAD
 is stopped and flushed, then the live transcription queue is drained. This lets
 the final VAD segment enter the transcription queue before the transcription
-worker receives its shutdown sentinel.
+worker receives its shutdown sentinel. A queue timeout only means the worker
+was idle. On normal stop, each worker keeps reading until it reaches the stop
+marker behind the last accepted item.
 
 ## State Summary
 

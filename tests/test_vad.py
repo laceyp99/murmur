@@ -320,6 +320,24 @@ def test_live_worker_retains_partial_frame_between_blocks():
     assert emitted_segments[0].end_sample == 320
 
 
+def test_stop_flushes_pending_speech_when_queue_times_out(timeout_during_stop):
+    segments = []
+    worker = LiveVADSegmentationWorker(
+        vad=FakeVad([True]),
+        min_segment_duration_ms=20,
+        on_segment=segments.append,
+    )
+    worker._queue = timeout_during_stop
+    worker.start()
+    try:
+        worker.submit_audio_block(np.ones(320, dtype=np.float32))
+        assert timeout_during_stop.timed_out.wait(2)
+    finally:
+        worker.stop()
+
+    assert [(s.start_sample, s.end_sample) for s in segments] == [(0, 320)]
+
+
 def test_live_worker_flushes_trailing_speech_on_stop():
     frame_samples = 320
     worker = LiveVADSegmentationWorker(

@@ -193,9 +193,8 @@ class LiveTranscriptionWorker:
             try:
                 segment = self._queue.get(timeout=self.queue_timeout_seconds)
             except Empty:
-                if self._running:
-                    continue
-                break
+                # The final segment and stop marker can arrive during a timeout.
+                continue
 
             if segment is None or self._cancelled.is_set():
                 break
