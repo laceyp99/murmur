@@ -913,7 +913,8 @@ def _label_box(
     text_right = size[0] - overlay_size(state, 0, scale)[0] + text_left * scale
     left = round((text_left - _LABEL_MARGIN) * scale)
     # A pill still growing from a narrower state may have no room for text yet.
-    right = max(left, round(text_right + _LABEL_MARGIN * scale))
+    # Keep one pixel, because blurring an empty image crashes Pillow 10.
+    right = max(left + 1, round(text_right + _LABEL_MARGIN * scale))
     inset = round(_FADE_INSET * scale)
     return left, inset, right, size[1] - inset
 

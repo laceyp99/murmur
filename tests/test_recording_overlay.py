@@ -685,6 +685,8 @@ def test_new_recording_can_replace_a_narrow_result_pill(
         now[0] += 1 / 60
         # Cancelling mid-growth captures the pill while it is still too narrow.
         view.show(overlay_module.CANCELLED, "Cancelled", 0.0)
+        now[0] += 1 / 60
+        view.show(overlay_module.CANCELLED, "Cancelled", 1 / 60)
         view.show(RECORDING, "0:00", 0.0)
 
     now[0] += overlay_module.TRANSITION_SECONDS
