@@ -594,7 +594,7 @@ class LLMPostProcessor:
         if not output_text:
             return False
 
-        lowered_output = output_text.casefold().replace("’", "'")
+        lowered_output = output_text.casefold().replace("\u2019", "'")
         if lowered_output.startswith(DISALLOWED_PREFIXES):
             return False
 

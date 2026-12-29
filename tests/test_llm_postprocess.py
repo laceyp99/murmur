@@ -1143,7 +1143,7 @@ def test_cleanup_accepts_dictated_acknowledgements(dictation, output):
         ),
         (
             "sure I can send the notes tonight",
-            "Sure - here’s the cleaned transcript: I can send the notes tonight.",
+            "Sure - here\u2019s the cleaned transcript: I can send the notes tonight.",
         ),
         (
             "certainly I can send the notes tonight",
