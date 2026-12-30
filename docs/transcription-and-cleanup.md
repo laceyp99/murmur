@@ -170,9 +170,6 @@ text. The gate rejects output when it is:
 - Prefixed with common assistant-style preambles.
 - Opened with "sure", "certainly", or "of course" when the dictation did not
   open with the same words. Filler and repeated words are ignored.
-- Opened with one of those words when they were dictated, but fewer than 55% of
-  the output's words come from the dictation. This catches the model answering a
-  dictated request instead of cleaning it up.
 - Much longer than the input.
 - Markdown heading shaped.
 - List shaped.
