@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.23] - 2026-12-30
+
+### Fixed
+
+- Stopping dictation just as a background worker went idle could drop the last phrase. Murmur now finishes processing all queued audio and speech before copying the transcript.
+
 ## [0.2.22] - 2026-12-29
 
 ### Fixed
