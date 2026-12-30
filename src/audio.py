@@ -101,13 +101,10 @@ class AudioRecorder:
         self._activation_time = None
         self._prepare_timeout = 3.0
 
-    def _keep_ready(self) -> bool:
-        return self._keep_microphone_ready
-
     def prepare(self) -> bool:
         """Warm the optional idle input, waiting for actual microphone callbacks."""
         with self._lifecycle_lock:
-            if self._closed or not self._keep_ready():
+            if self._closed or not self._keep_microphone_ready:
                 return False
             try:
                 self._start_recording(preparing=True)
@@ -181,7 +178,7 @@ class AudioRecorder:
                 input_backend.mark_stale()
             try:
                 valid = (
-                    self._keep_ready()
+                    self._keep_microphone_ready
                     and self._first_callback.is_set()
                     and not input_backend.refresh_pending
                     and self._stream.active
@@ -296,9 +293,6 @@ class AudioRecorder:
 
         reusable = self._reuse_ready_stream()
         with self._lock:
-            if self._recording:
-                return
-
             self._activation_time = None
             self._recovery_started = None
             if reusable and not preparing and self._stream is not None:
@@ -362,7 +356,6 @@ class AudioRecorder:
                     samplerate=self.sample_rate,
                     channels=1,
                     dtype=np.float32,
-                    callback=self._audio_callback,
                     blocksize=int(self.sample_rate * 0.1),  # 100ms blocks
                 )
                 input_backend.stream_opened()
@@ -421,7 +414,7 @@ class AudioRecorder:
                         )
                     input_backend.mark_stale()
                 self._release_stream()
-                if manual or self._closed or not self._keep_ready():
+                if manual or self._closed or not self._keep_microphone_ready:
                     return True
                 if not input_added and (not received_audio or short_lived):
                     self._report_readiness_failure()
@@ -466,7 +459,9 @@ class AudioRecorder:
                 # Probe outside the locks. The hotkey must not wait on Windows
                 # enumeration, and the device resolver still decides what opens.
                 input_added = (
-                    missing and self._keep_ready() and input_backend.input_added()
+                    missing
+                    and self._keep_microphone_ready
+                    and input_backend.input_added()
                 )
                 if (
                     not active
@@ -478,14 +473,10 @@ class AudioRecorder:
                 ):
                     return
                 continue
-            if (
-                active
-                and recording
-                and self._report_capture_error(
-                    "Microphone stopped delivering audio",
-                    stream=stream,
-                    only_if_stalled=True,
-                )
+            if active and self._report_capture_error(
+                "Microphone stopped delivering audio",
+                stream=stream,
+                only_if_stalled=True,
             ):
                 return
             if not active:
@@ -570,7 +561,7 @@ class AudioRecorder:
                 )
                 input_backend.mark_stale()
             keep = False
-            if self._keep_ready() and not self._capture_error_reported:
+            if self._keep_microphone_ready and not self._capture_error_reported:
                 with contextlib.suppress(Exception):
                     keep = self._stream is not None and self._stream.active
                 keep = keep and not input_backend.refresh_pending and not self._closed

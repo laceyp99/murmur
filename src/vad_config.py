@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import ceil
 from typing import Any
-
-import numpy as np
 
 SUPPORTED_VAD_SAMPLE_RATES = (8000, 16000, 32000, 48000)
 DEFAULT_VAD_SAMPLE_RATE = 16000
@@ -78,45 +77,15 @@ class VADSettings:
 
     @property
     def start_padding_frames(self) -> int:
-        return max(
-            0,
-            int(
-                np.ceil(
-                    self.vad_sample_rate
-                    * self.start_padding_ms
-                    / 1000
-                    / self.frame_samples
-                )
-            ),
-        )
+        return ceil(self.start_padding_ms / self.frame_duration_ms)
 
     @property
     def end_padding_frames(self) -> int:
-        return max(
-            0,
-            int(
-                np.ceil(
-                    self.vad_sample_rate
-                    * self.end_padding_ms
-                    / 1000
-                    / self.frame_samples
-                )
-            ),
-        )
+        return ceil(self.end_padding_ms / self.frame_duration_ms)
 
     @property
     def silence_close_frames(self) -> int:
-        return max(
-            1,
-            int(
-                np.ceil(
-                    self.vad_sample_rate
-                    * self.silence_duration_ms
-                    / 1000
-                    / self.frame_samples
-                )
-            ),
-        )
+        return max(1, ceil(self.silence_duration_ms / self.frame_duration_ms))
 
     @classmethod
     def from_app_config(cls, config: Any, sample_rate: int) -> VADSettings:
