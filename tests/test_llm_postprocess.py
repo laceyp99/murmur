@@ -49,15 +49,7 @@ TIMEOUT_SECONDS = float(DEFAULT_OLLAMA_TIMEOUT_SECONDS)
 def test_cleanup_observes_source_outcomes_without_content(
     response, text, expected_code
 ):
-    class Client:
-        model_name = "actual-model"
-
-        def chat(self, *args, **kwargs):
-            if isinstance(response, Exception):
-                raise response
-            return response
-
-    processor = LLMPostProcessor(Client())
+    processor = LLMPostProcessor(ScriptedClient(response))
     events = []
     with observe_transcription(events.append):
         result = processor.process(text)
@@ -76,15 +68,10 @@ def test_cleanup_observes_source_outcomes_without_content(
 
 
 def test_cleanup_transport_timeout_is_classified_without_exception_message():
-    from httpx import ReadTimeout
-
-    class Client:
-        def chat(self, *args, **kwargs):
-            raise ReadTimeout("secret text")
-
+    client = ScriptedClient(ReadTimeout("secret text"))
     events = []
     with observe_transcription(events.append):
-        assert LLMPostProcessor(Client()).process("Secret text.").text == "Secret text."
+        assert LLMPostProcessor(client).process("Secret text.").text == "Secret text."
     assert events[0]["category"] == "error"
     assert events[0]["code"] == "cleanup_timeout"
     assert "secret" not in repr(events).lower()
@@ -151,18 +138,12 @@ def test_slow_response_is_not_remembered_as_unreachable():
 
 
 def test_cleanup_observer_failure_preserves_accepted_output():
-    class Client:
-        def chat(self, *args, **kwargs):
-            return "Edited sentence."
-
     def broken(event):
         raise RuntimeError("observer failure")
 
+    processor = LLMPostProcessor(ScriptedClient("Edited sentence."))
     with observe_transcription(broken):
-        assert (
-            LLMPostProcessor(Client()).process("Original sentence.").text
-            == "Edited sentence."
-        )
+        assert processor.process("Original sentence.").text == "Edited sentence."
 
 
 def test_baseline_messages_match_evaluated_prompt_artifact_exactly():
@@ -605,15 +586,8 @@ def test_llm_post_processor_requires_a_normal_completion(
             done_reason=done_reason,
         )
 
-    class ResponseClient:
-        def __init__(self):
-            self.calls = []
-
-        def chat(self, **kwargs):
-            self.calls.append(kwargs)
-            return response
-
-    client = ResponseClient()
+    client = FakeOllamaPackageClient({"response": "ignored"})
+    client.chat_response = response
     processor = LLMPostProcessor(
         OllamaClient("http://localhost:11434", MODEL_NAME, client=client)
     )
@@ -688,13 +662,11 @@ def test_llm_post_processor_requires_present_completion_fields(
     if done_reason is not None:
         response["done_reason"] = done_reason
 
-    class ResponseClient:
-        def chat(self, **kwargs):
-            return response
-
+    client = FakeOllamaPackageClient({"response": "ignored"})
+    client.chat_response = response
     original = "Invoice is $100, due May 5."
     processor = LLMPostProcessor(
-        OllamaClient("http://localhost:11434", MODEL_NAME, client=ResponseClient())
+        OllamaClient("http://localhost:11434", MODEL_NAME, client=client)
     )
 
     assert processor.process(original).text == original
@@ -702,23 +674,15 @@ def test_llm_post_processor_requires_present_completion_fields(
 
 
 def test_llm_post_processor_skips_90_distinct_invoices_when_full_allowance_does_not_fit():
-    class CapturingClient:
-        def __init__(self):
-            self.calls = []
-
-        def chat(self, **kwargs):
-            self.calls.append(kwargs)
-            return "unused"
-
     transcript = "\n".join(
         f"Invoice {number:04d}: total $100.00, due May 5, 2026."
         for number in range(1, 91)
     )
-    client = CapturingClient()
+    client = ScriptedClient()
     processor = LLMPostProcessor(client=client)
 
     assert processor.process(transcript) == CleanupResult(transcript, "skipped")
-    assert client.calls == []
+    assert client.calls == 0
 
 
 @pytest.mark.parametrize(
@@ -800,22 +764,6 @@ def test_llm_post_processor_skips_oversize_input_without_calling_client(capsys):
     assert "private dictated phrase" not in stdout
 
 
-def test_llm_post_processor_returns_original_text_on_failure():
-    class FailingClient:
-        def chat(self, *args, **kwargs):
-            raise RuntimeError("connection failed")
-
-    processor = LLMPostProcessor(
-        client=OllamaClient(
-            endpoint="http://localhost:11434",
-            model_name=MODEL_NAME,
-            client=FailingClient(),
-        )
-    )
-
-    assert processor.process("keep this text").text == "keep this text"
-
-
 def test_llm_post_processor_failure_output_is_content_safe(capsys):
     class FailingClient:
         def chat(self, *args, **kwargs):
@@ -836,90 +784,65 @@ def test_llm_post_processor_failure_output_is_content_safe(capsys):
     assert "leaked in exception" not in stdout
 
 
-def test_llm_post_processor_normalizes_wrapped_output_before_accepting():
-    fake_client = FakeOllamaPackageClient({"response": "ignored"})
-    fake_client.chat_response = {
-        "message": {"content": '```text\n"Hello, world."\n```'},
-        "done": True,
-        "done_reason": "stop",
-    }
-    processor = LLMPostProcessor(
-        client=OllamaClient(
-            endpoint="http://localhost:11434",
-            model_name=MODEL_NAME,
-            client=fake_client,
-        )
-    )
-
-    assert processor.process("hello world").text == "Hello, world."
-
-
-def test_llm_post_processor_rejects_assistant_preamble_output():
-    fake_client = FakeOllamaPackageClient({"response": "ignored"})
-    fake_client.chat_response = {
-        "message": {
-            "content": "Here's the cleaned transcript: Hello, world.",
-        },
-        "done": True,
-        "done_reason": "stop",
-    }
-    processor = LLMPostProcessor(
-        client=OllamaClient(
-            endpoint="http://localhost:11434",
-            model_name=MODEL_NAME,
-            client=fake_client,
-        )
-    )
-
-    assert processor.process("Hello world.").text == "Hello world."
-
-
-def test_llm_post_processor_allows_transcript_text_with_meta_like_phrases():
-    cleaned = "I corrected the deployment note as requested."
-    processor = LLMPostProcessor(ScriptedClient(cleaned))
-
-    result = processor.process("I corrected the deployment note as requested")
-
-    assert result == CleanupResult(cleaned, "success")
-
-
-def test_llm_post_processor_rejects_length_explosion_output():
-    fake_client = FakeOllamaPackageClient({"response": "ignored"})
-    fake_client.chat_response = {
-        "message": {
-            "content": (
+@pytest.mark.parametrize(
+    ("original", "output", "expected"),
+    [
+        (
+            "hello world",
+            '```text\n"Hello, world."\n```',
+            CleanupResult("Hello, world.", "success"),
+        ),
+        (
+            "I corrected the deployment note as requested",
+            "I corrected the deployment note as requested.",
+            CleanupResult("I corrected the deployment note as requested.", "success"),
+        ),
+        (
+            "Hello world.",
+            "Here's the cleaned transcript: Hello, world.",
+            CleanupResult("Hello world.", "failed"),
+        ),
+        (
+            "Hello world.",
+            (
                 "Hello world. "
                 "This transcript has been expanded with a long explanation that should not be accepted "
                 "because it is much longer than the original text and clearly exceeds the allowed output size."
             ),
-        },
-        "done": True,
-        "done_reason": "stop",
-    }
-    processor = LLMPostProcessor(
-        client=OllamaClient(
-            endpoint="http://localhost:11434",
-            model_name=MODEL_NAME,
-            client=fake_client,
-        )
-    )
-
-    assert processor.process("Hello world.").text == "Hello world."
-
-
-@pytest.mark.parametrize(
-    "output",
-    [
-        "Assistant: Hello, world.",
-        "Hello, world.\n- Fixed punctuation\n- Corrected capitalization",
-        "- Hello, world.",
+            CleanupResult("Hello world.", "failed"),
+        ),
+        (
+            "Hello world.",
+            "Assistant: Hello, world.",
+            CleanupResult("Hello world.", "failed"),
+        ),
+        (
+            "Hello world.",
+            "Hello, world.\n- Fixed punctuation\n- Corrected capitalization",
+            CleanupResult("Hello world.", "failed"),
+        ),
+        (
+            "Hello world.",
+            "- Hello, world.",
+            CleanupResult("Hello world.", "failed"),
+        ),
     ],
-    ids=["chat-role", "trailing-list", "single-bullet"],
+    ids=[
+        "wrapped",
+        "ordinary-speech",
+        "assistant-preamble",
+        "excessive-length",
+        "chat-role",
+        "trailing-list",
+        "single-bullet",
+    ],
 )
-def test_llm_post_processor_rejects_chat_or_list_shaped_output(output):
+def test_llm_post_processor_validates_cleanup_output(
+    original: str, output: str, expected: CleanupResult
+) -> None:
     processor = LLMPostProcessor(ScriptedClient(output))
 
-    assert processor.process("Hello world.") == CleanupResult("Hello world.", "failed")
+    assert processor.process(original) == expected
 
 
 def test_ollama_client_warm_loads_existing_model_without_generation():

@@ -343,51 +343,24 @@ def test_cancel_during_llm_discards_return_and_suppresses_fallback(raises):
     assert processor.calls == ["Hello."]
 
 
-def test_whisper_segment_policy_accepts_likely_speech():
+@pytest.mark.parametrize(
+    ("no_speech_prob", "avg_logprob", "accepted"),
+    [
+        (NO_SPEECH_THRESHOLD - 0.1, LOGPROB_THRESHOLD - 0.5, True),
+        (NO_SPEECH_THRESHOLD + 0.1, LOGPROB_THRESHOLD - 0.5, False),
+        (NO_SPEECH_THRESHOLD + 0.1, LOGPROB_THRESHOLD, False),
+        (NO_SPEECH_THRESHOLD + 0.1, LOGPROB_THRESHOLD + 0.5, True),
+    ],
+    ids=["likely-speech", "weak-voice", "exact-threshold", "high-confidence"],
+)
+def test_whisper_segment_policy_applies_thresholds(
+    no_speech_prob: float, avg_logprob: float, accepted: bool
+) -> None:
     assert (
         _should_accept_whisper_segment(
-            {
-                "no_speech_prob": NO_SPEECH_THRESHOLD - 0.1,
-                "avg_logprob": LOGPROB_THRESHOLD - 0.5,
-            }
+            {"no_speech_prob": no_speech_prob, "avg_logprob": avg_logprob}
         )
-        is True
-    )
-
-
-def test_whisper_segment_policy_drops_weak_high_no_speech_segment():
-    assert (
-        _should_accept_whisper_segment(
-            {
-                "no_speech_prob": NO_SPEECH_THRESHOLD + 0.1,
-                "avg_logprob": LOGPROB_THRESHOLD - 0.5,
-            }
-        )
-        is False
-    )
-
-
-def test_whisper_segment_policy_drops_exact_logprob_threshold():
-    assert (
-        _should_accept_whisper_segment(
-            {
-                "no_speech_prob": NO_SPEECH_THRESHOLD + 0.1,
-                "avg_logprob": LOGPROB_THRESHOLD,
-            }
-        )
-        is False
-    )
-
-
-def test_whisper_segment_policy_keeps_high_confidence_override():
-    assert (
-        _should_accept_whisper_segment(
-            {
-                "no_speech_prob": NO_SPEECH_THRESHOLD + 0.1,
-                "avg_logprob": LOGPROB_THRESHOLD + 0.5,
-            }
-        )
-        is True
+        is accepted
     )
 
 
@@ -403,10 +376,9 @@ def test_whisper_segment_policy_keeps_segments_with_missing_metadata(segment):
     assert _should_accept_whisper_segment(segment) is True
 
 
-def test_transcribe_segments_returns_raw_segment_text_and_final_document_text():
-    fake_model = FakeModel([" hello   ", "world"])
-    transcriber = Transcriber(config=FakeConfig(), model=fake_model, device="cpu")
-    segments = [
+@pytest.fixture
+def two_audio_segments() -> list[AudioData]:
+    return [
         AudioData(
             audio=np.array(samples, dtype=np.float32),
             sample_rate=16000,
@@ -415,7 +387,14 @@ def test_transcribe_segments_returns_raw_segment_text_and_final_document_text():
         for samples in ([0.25, -0.5], [0.5, 0.25])
     ]
 
-    result = transcriber.transcribe_segments(segments)
+
+def test_transcribe_segments_returns_raw_segment_text_and_final_document_text(
+    two_audio_segments: list[AudioData],
+) -> None:
+    fake_model = FakeModel([" hello   ", "world"])
+    transcriber = Transcriber(config=FakeConfig(), model=fake_model, device="cpu")
+
+    result = transcriber.transcribe_segments(two_audio_segments)
 
     assert [segment.text for segment in result.segments] == ["hello", "world"]
     assert result.final.text == "Hello world."
@@ -425,19 +404,13 @@ def test_transcribe_segments_returns_raw_segment_text_and_final_document_text():
     assert np.isclose(np.max(np.abs(fake_model.calls[0]["audio"])), 1.0)
 
 
-def test_transcribe_segments_strip_only_trailing_ellipses_from_segment_text():
+def test_transcribe_segments_strip_only_trailing_ellipses_from_segment_text(
+    two_audio_segments: list[AudioData],
+) -> None:
     fake_model = FakeModel([" hello... ", "world."])
     transcriber = Transcriber(config=FakeConfig(), model=fake_model, device="cpu")
-    segments = [
-        AudioData(
-            audio=np.array(samples, dtype=np.float32),
-            sample_rate=16000,
-            duration=0.1,
-        )
-        for samples in ([0.25, -0.5], [0.5, 0.25])
-    ]
 
-    result = transcriber.transcribe_segments(segments)
+    result = transcriber.transcribe_segments(two_audio_segments)
 
     assert [segment.text for segment in result.segments] == ["hello", "world."]
     assert result.final.text == "Hello world."
@@ -509,7 +482,9 @@ def test_segment_finalization_removes_only_boundary_periods_without_ollama(
     assert result == expected
 
 
-def test_transcribe_segments_skips_filtered_no_speech_segments():
+def test_transcribe_segments_skips_filtered_no_speech_segments(
+    two_audio_segments: list[AudioData],
+) -> None:
     fake_model = FakeModel(
         [
             {
@@ -535,16 +510,8 @@ def test_transcribe_segments_skips_filtered_no_speech_segments():
         ]
     )
     transcriber = Transcriber(config=FakeConfig(), model=fake_model, device="cpu")
-    segments = [
-        AudioData(
-            audio=np.array(samples, dtype=np.float32),
-            sample_rate=16000,
-            duration=0.1,
-        )
-        for samples in ([0.25, -0.5], [0.5, 0.25])
-    ]
 
-    result = transcriber.transcribe_segments(segments)
+    result = transcriber.transcribe_segments(two_audio_segments)
 
     assert [segment.text for segment in result.segments] == ["actual speech"]
     assert result.segments[0].index == 1
