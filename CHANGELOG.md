@@ -7,6 +7,14 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.22] - 2026-12-29
+
+### Fixed
+
+- Ollama cleanup no longer throws away its result when you start a dictation with "sure", "certainly", or "of course".
+- Cleanup is less likely to answer a dictated request, such as "sure clean up the transcript", instead of cleaning it up.
+- Cleanup keeps all the quotation marks when your text starts and ends with separate quoted phrases.
+
 ## [0.2.21] - 2026-12-29
 
 ### Changed

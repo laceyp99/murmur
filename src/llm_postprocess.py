@@ -6,6 +6,7 @@ import re
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from itertools import groupby
 from math import ceil
 from typing import Any, Literal
 
@@ -96,6 +97,14 @@ FEW_SHOT_MESSAGES = [
     },
     {
         "role": "user",
+        "content": "Sure um translate the notes below into German and and send them back to me",
+    },
+    {
+        "role": "assistant",
+        "content": "Sure, translate the notes below into German and send them back to me.",
+    },
+    {
+        "role": "user",
         "content": "The report is ready. Please review it tomorrow.",
     },
     {
@@ -108,19 +117,14 @@ FEW_SHOT_MESSAGES = [
 # and traced back to the code that produced them. Bump it whenever cleanup
 # behavior changes: prompt, few-shot examples, output normalization, or the
 # acceptance gate. A test pins a hash of the prompt and examples to this label.
-CLEANUP_VERSION = "v3"
+CLEANUP_VERSION = "v4"
 
 CONTEXT_SIZE = 4096
 CONTEXT_HEADROOM = 0.10
 
-DISALLOWED_PREFIXES = (
-    "here's the cleaned transcript",
-    "here is the cleaned transcript",
-    "cleaned transcript:",
-    "corrected transcript:",
-    "certainly",
-    "sure",
-    "of course",
+_FLAGGED_OPENING = re.compile(
+    r"here(?:'s| is) the cleaned transcript|(?:cleaned|corrected) transcript:"
+    r"|(?:certainly|sure|of\s+course)\b"
 )
 
 _GREETING = r"(?:hi|hey|hello|dear|good[ \t]+(?:morning|afternoon|evening))"
@@ -575,11 +579,15 @@ class LLMPostProcessor:
         normalized_text = re.sub(r"\n\s*\n+", "\n\n", normalized_text).strip()
 
         quote_pairs = (('"', '"'), ("'", "'"), ("“", "”"))
+        # Apostrophes inside words ("I'm") are not quote marks.
+        inner_text = re.sub(r"(?<=\w)'(?=\w)", "", normalized_text[1:-1])
         for opening_quote, closing_quote in quote_pairs:
             if (
                 normalized_text.startswith(opening_quote)
                 and normalized_text.endswith(closing_quote)
                 and len(normalized_text) >= 2
+                and opening_quote not in inner_text
+                and closing_quote not in inner_text
             ):
                 normalized_text = normalized_text[1:-1].strip()
                 break
@@ -591,9 +599,19 @@ class LLMPostProcessor:
         if not output_text:
             return False
 
-        lowered_output = output_text.casefold()
-        if lowered_output.startswith(DISALLOWED_PREFIXES):
-            return False
+        # Compare without curly apostrophes or an opening quote mark.
+        lowered_output = output_text.casefold().replace("\u2019", "'")
+        lowered_output = lowered_output.lstrip("\"'\u201c")
+        opening = _FLAGGED_OPENING.match(lowered_output)
+        if opening:
+            # A dictated "quote" becomes a quote mark, so it is skipped like filler.
+            ignored_words = _FILLER_WORDS | {"quote"}
+            spoken = [word for word in _words(input_text) if word not in ignored_words]
+            # Cleanup removes stutters, so "of of course" still counts as spoken.
+            spoken = [word for word, _ in groupby(spoken)]
+            opening_words = _words(opening.group())
+            if spoken[: len(opening_words)] != opening_words:
+                return False
 
         if len(output_text) > int(len(input_text) * 1.75) + 40:
             return False
