@@ -58,9 +58,10 @@ sequenceDiagram
     App->>App: join media pause and restore playback
     App->>LiveVAD: stop() and flush pending speech
     App->>LiveWhisper: stop() and drain queued segments
-    App->>Accumulator: ordered_chunks()
+    App->>App: Compare live VAD sample count with full recording
 
-    alt Live transcript is usable
+    alt Counts match and live transcript is usable
+        App->>Accumulator: ordered_chunks()
         App->>Transcriber: finalize_segment_texts(chunk texts)
         Transcriber-->>App: final text
         App->>Clipboard: Copy final text
@@ -68,7 +69,7 @@ sequenceDiagram
             App->>App: Wait 100 ms
             App->>Clipboard: Retry once
         end
-    else Live path degraded or empty
+    else Counts differ, live path degraded or text empty
         App->>App: recompute from full AudioData
     end
 ```
@@ -125,6 +126,12 @@ the final VAD segment enter the transcription queue before the transcription
 worker receives its shutdown sentinel. A queue timeout only means the worker
 was idle. On normal stop, each worker keeps reading until it reaches the stop
 marker behind the last accepted item.
+
+With **Keep microphone ready** enabled, the recorder can finish saving a block
+before the microphone callback queues it for live VAD. After both workers stop,
+murmur compares the number of samples processed by live VAD with the full
+recording, including silence and excluding padding. If the counts differ,
+murmur transcribes the full recording offline even if live text is available.
 
 ## State Summary
 
