@@ -137,27 +137,11 @@ class FakeConfig:
 
 
 @pytest.fixture
-def autostart_window(monkeypatch):
+def autostart_window(monkeypatch, settings_variable_keys):
     window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
     window.config = FakeConfig()
     window.logger = FakeLogger()
-    variables = {
-        "hotkey": "hotkey",
-        "model": "model",
-        "device": "device",
-        "lang": "language",
-        "logging": "enable_logging",
-        "diagnostic_logging": "diagnostic_logging",
-        "diagnostic_debug": "diagnostic_debug",
-        "pause_media": "pause_media_while_recording",
-        "keep_microphone_ready": "keep_microphone_ready",
-        "autostart": "start_with_windows",
-        "ollama_enabled": "ollama_enabled",
-        "ollama_endpoint": "ollama_endpoint",
-        "ollama_model_name": "ollama_model_name",
-        "ollama_preload_model": "ollama_preload_model",
-    }
-    for attr, key in variables.items():
+    for attr, key in settings_variable_keys.items():
         value = DEFAULT_CONFIG[key]
         setattr(window, attr + "_var", FakeValue(value if value is not None else ""))
     window.numeric_vars = make_numeric_vars()
@@ -574,16 +558,15 @@ class FakeLogger:
         return self.summary.file_count
 
 
-def test_settings_ui_startup_failure_resets_thread_and_reports_error(
-    monkeypatch, capsys
-):
+@pytest.fixture
+def failed_settings_ui_startup(monkeypatch):
     requests = queue.Queue()
-    requests.put("show")
-    failures = []
-    current_thread = settings_module.threading.current_thread()
-
+    report_failure = Mock()
     monkeypatch.setattr(settings_module, "_settings_requests", requests)
-    monkeypatch.setattr(settings_module, "_settings_thread", current_thread)
+    monkeypatch.setattr(
+        settings_module, "_settings_thread", settings_module.threading.current_thread()
+    )
+    monkeypatch.setattr(settings_module, "_overlay_unavailable", False)
     monkeypatch.setattr(
         settings_module, "_configure_windows_app_identity", lambda: None
     )
@@ -591,19 +574,23 @@ def test_settings_ui_startup_failure_resets_thread_and_reports_error(
     monkeypatch.setattr(
         settings_module.ctk,
         "CTk",
-        lambda: (_ for _ in ()).throw(RuntimeError("Tk unavailable")),
+        Mock(side_effect=RuntimeError("Tk unavailable")),
     )
-    monkeypatch.setattr(
-        settings_module,
-        "_settings_failure_callback",
-        lambda: failures.append(True),
-    )
+    monkeypatch.setattr(settings_module, "_settings_failure_callback", report_failure)
+    return requests, report_failure
+
+
+def test_settings_ui_startup_failure_resets_thread_and_reports_error(
+    failed_settings_ui_startup, capsys
+):
+    requests, report_failure = failed_settings_ui_startup
+    requests.put("show")
 
     settings_module._run_settings_ui()
 
     assert settings_module._settings_thread is None
     assert requests.empty()
-    assert failures == [True]
+    report_failure.assert_called_once_with()
     output = capsys.readouterr().out
     assert "Failed to open settings. exception=RuntimeError" in output
     assert "Tk unavailable" not in output
@@ -675,35 +662,14 @@ def test_overlay_request_starts_ui_thread_and_queues_state(monkeypatch):
 
 
 def test_overlay_only_startup_failure_is_quiet_and_disables_overlay(
-    monkeypatch, capsys
+    failed_settings_ui_startup, monkeypatch, capsys
 ):
-    requests = queue.Queue()
+    requests, report_failure = failed_settings_ui_startup
     requests.put(("overlay", "recording", 1, ""))
-    failures = []
-
-    monkeypatch.setattr(settings_module, "_settings_requests", requests)
-    monkeypatch.setattr(
-        settings_module, "_settings_thread", settings_module.threading.current_thread()
-    )
-    monkeypatch.setattr(settings_module, "_overlay_unavailable", False)
-    monkeypatch.setattr(
-        settings_module, "_configure_windows_app_identity", lambda: None
-    )
-    monkeypatch.setattr(settings_module, "_configure_customtkinter", lambda: None)
-    monkeypatch.setattr(
-        settings_module.ctk,
-        "CTk",
-        lambda: (_ for _ in ()).throw(RuntimeError("Tk unavailable")),
-    )
-    monkeypatch.setattr(
-        settings_module,
-        "_settings_failure_callback",
-        lambda: failures.append(True),
-    )
 
     settings_module._run_settings_ui()
 
-    assert failures == []
+    report_failure.assert_not_called()
     assert settings_module._overlay_unavailable is True
     assert requests.empty()
     output = capsys.readouterr().out
@@ -722,32 +688,14 @@ def test_overlay_only_startup_failure_is_quiet_and_disables_overlay(
     assert requests.empty()
 
 
-def test_overlay_startup_failure_before_request_is_quiet(monkeypatch, capsys):
-    requests = queue.Queue()
-    failures = []
-    monkeypatch.setattr(settings_module, "_settings_requests", requests)
-    monkeypatch.setattr(
-        settings_module, "_settings_thread", settings_module.threading.current_thread()
-    )
-    monkeypatch.setattr(settings_module, "_overlay_unavailable", False)
-    monkeypatch.setattr(
-        settings_module, "_configure_windows_app_identity", lambda: None
-    )
-    monkeypatch.setattr(settings_module, "_configure_customtkinter", lambda: None)
-    monkeypatch.setattr(
-        settings_module.ctk,
-        "CTk",
-        lambda: (_ for _ in ()).throw(RuntimeError("Tk unavailable")),
-    )
-    monkeypatch.setattr(
-        settings_module,
-        "_settings_failure_callback",
-        lambda: failures.append(True),
-    )
+def test_overlay_startup_failure_before_request_is_quiet(
+    failed_settings_ui_startup, capsys
+):
+    _, report_failure = failed_settings_ui_startup
 
     settings_module._run_settings_ui(return_focus=True)
 
-    assert failures == []
+    report_failure.assert_not_called()
     assert settings_module._overlay_unavailable is True
     assert (
         "Recording overlay unavailable. exception=RuntimeError"
@@ -867,6 +815,14 @@ def test_settings_window_service_focuses_existing_window_and_recreates_closed(
     assert created_windows[1].focus_calls == 1
 
 
+class FakeCFunc:
+    def __init__(self, func):
+        self._func = func
+
+    def __call__(self, *args, **kwargs):
+        return self._func(*args, **kwargs)
+
+
 def test_apply_window_icon_reuses_loaded_resources_across_retries(monkeypatch):
     icon_path = "C:/fake/icon.ico"
     logo_path = "C:/fake/logo.png"
@@ -875,13 +831,6 @@ def test_apply_window_icon_reuses_loaded_resources_across_retries(monkeypatch):
     iconphoto_calls = []
     load_image_calls = []
     photoimage_calls = []
-
-    class FakeCFunc:
-        def __init__(self, func):
-            self._func = func
-
-        def __call__(self, *args, **kwargs):
-            return self._func(*args, **kwargs)
 
     class FakeUser32:
         def __init__(self):
@@ -939,13 +888,6 @@ def test_apply_window_icon_reuses_loaded_resources_across_retries(monkeypatch):
 def test_native_icon_class_handles_are_restored_when_photo_icon_fails(monkeypatch):
     class_calls = []
 
-    class FakeCFunc:
-        def __init__(self, func):
-            self._func = func
-
-        def __call__(self, *args):
-            return self._func(*args)
-
     class FakeUser32:
         GetParent = FakeCFunc(lambda _hwnd: 0)
         GetClassLongPtrW = FakeCFunc(
@@ -993,13 +935,6 @@ def test_native_icon_class_handles_are_restored_when_photo_icon_fails(monkeypatc
 
 def test_native_icon_partial_load_releases_created_handle(monkeypatch):
     destroyed_icons = []
-
-    class FakeCFunc:
-        def __init__(self, func):
-            self._func = func
-
-        def __call__(self, *args):
-            return self._func(*args)
 
     class FakeUser32:
         def __init__(self):
@@ -1219,246 +1154,69 @@ def test_save_retries_preferred_and_keeps_other_changes_on_failure(
     window._close.assert_called_once_with()
 
 
-def test_save_rejects_invalid_hotkey_without_persisting_changes(monkeypatch):
-    config = FakeConfig()
-    logger = FakeLogger()
-    error_calls = []
-    info_calls = []
-    set_autostart_calls = []
-    destroy_calls = []
-
-    monkeypatch.setattr(settings_module, "get_config", lambda: config)
-    monkeypatch.setattr(settings_module, "get_logger", lambda: logger)
-    monkeypatch.setattr(settings_module, "is_hotkey_valid", lambda value: False)
+@pytest.mark.parametrize(
+    ("variable", "value", "error"),
+    [
+        ("hotkey_var", "not-a-real-key", "valid hotkey"),
+        ("lang_var", "englsh", "Whisper language code or name"),
+        ("ollama_endpoint_var", "", "Ollama endpoint and model"),
+        ("ollama_model_name_var", "", "Ollama endpoint and model"),
+    ],
+    ids=["hotkey", "language", "ollama-endpoint", "ollama-model"],
+)
+def test_save_rejects_invalid_text_setting(
+    autostart_window, monkeypatch, variable, value, error
+):
+    window = autostart_window
+    getattr(window, variable).set(value)
     monkeypatch.setattr(
-        settings_module,
-        "set_autostart",
-        lambda enabled: set_autostart_calls.append(enabled),
+        settings_module, "is_hotkey_valid", lambda hotkey: hotkey != "not-a-real-key"
     )
-    monkeypatch.setattr(
-        settings_module,
-        "messagebox",
-        SimpleNamespace(
-            askyesno=lambda *args, **kwargs: True,
-            showinfo=lambda *args, **kwargs: info_calls.append((args, kwargs)),
-            showerror=lambda *args, **kwargs: error_calls.append((args, kwargs)),
-        ),
-    )
-
-    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
-    window.config = config
-    window.logger = logger
-    window.hotkey_var = FakeValue("not-a-real-key")
-    window.model_var = FakeValue("small")
-    window.device_var = FakeValue("cpu")
-    window.lang_var = FakeValue("")
-    window.logging_var = FakeValue(False)
-    window.diagnostic_logging_var = FakeValue(False)
-    window.diagnostic_debug_var = FakeValue(False)
-    window.pause_media_var = FakeValue(True)
-    window.keep_microphone_ready_var = FakeValue(False)
-    window.autostart_var = FakeValue(False)
-    window.ollama_enabled_var = FakeValue(True)
-    window.ollama_endpoint_var = FakeValue("http://localhost:11434")
-    window.ollama_model_name_var = FakeValue("granite4.1:3b")
-    window.ollama_preload_model_var = FakeValue(True)
-    window.numeric_vars = make_numeric_vars()
-    window.root = SimpleNamespace(destroy=lambda: destroy_calls.append(True))
+    set_autostart = Mock()
+    monkeypatch.setattr(settings_module, "set_autostart", set_autostart)
 
     window._save()
 
-    assert config.set_calls == []
-    assert logger.enabled_calls == []
-    assert set_autostart_calls == []
-    assert destroy_calls == []
-    assert len(info_calls) == 0
-    assert len(error_calls) == 1
-    assert error_calls[0][1] == {"parent": window.root}
-
-
-def test_save_rejects_non_numeric_setting_and_restores_persisted_value(monkeypatch):
-    config = FakeConfig()
-    config.max_recording_duration = 600
-    logger = FakeLogger()
-    error_calls = []
-    destroy_calls = []
-
-    monkeypatch.setattr(settings_module, "is_hotkey_valid", lambda value: True)
-    monkeypatch.setattr(
-        settings_module,
-        "messagebox",
-        SimpleNamespace(
-            askyesno=lambda *args, **kwargs: True,
-            showinfo=lambda *args, **kwargs: None,
-            showerror=lambda *args, **kwargs: error_calls.append((args, kwargs)),
-        ),
-    )
-
-    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
-    window.config = config
-    window.logger = logger
-    window.hotkey_var = FakeValue("ctrl+alt+space")
-    window.model_var = FakeValue("small")
-    window.device_var = FakeValue("cpu")
-    window.lang_var = FakeValue("")
-    window.logging_var = FakeValue(False)
-    window.diagnostic_logging_var = FakeValue(False)
-    window.diagnostic_debug_var = FakeValue(False)
-    window.pause_media_var = FakeValue(True)
-    window.keep_microphone_ready_var = FakeValue(False)
-    window.autostart_var = FakeValue(False)
-    window.ollama_enabled_var = FakeValue(True)
-    window.ollama_endpoint_var = FakeValue("http://localhost:11434")
-    window.ollama_model_name_var = FakeValue("granite4.1:3b")
-    window.ollama_preload_model_var = FakeValue(True)
-    window.numeric_vars = make_numeric_vars(max_recording_duration="abc")
-    window.root = SimpleNamespace(destroy=lambda: destroy_calls.append(True))
-
-    window._save()
-
-    assert config.set_calls == []
-    assert logger.enabled_calls == []
-    assert destroy_calls == []
-    assert window.numeric_vars["max_recording_duration"].get() == "600"
-    assert len(error_calls) == 1
-    assert error_calls[0][1] == {"parent": window.root}
-
-
-def test_invalid_form_does_not_ask_for_logging_consent(monkeypatch):
-    config = FakeConfig()
-    consent_prompts = []
-    error_calls = []
-
-    monkeypatch.setattr(settings_module, "is_hotkey_valid", lambda value: True)
-    monkeypatch.setattr(
-        settings_module,
-        "messagebox",
-        SimpleNamespace(
-            askyesno=lambda *args, **kwargs: consent_prompts.append(args) or True,
-            showinfo=lambda *args, **kwargs: None,
-            showerror=lambda *args, **kwargs: error_calls.append(args),
-        ),
-    )
-
-    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
-    window.config = config
-    window.logger = FakeLogger()
-    window.hotkey_var = FakeValue("ctrl+alt+space")
-    window.lang_var = FakeValue("")
-    window.logging_var = FakeValue(True)
-    window.numeric_vars = make_numeric_vars(max_recording_duration="abc")
-    window.root = SimpleNamespace(destroy=lambda: None)
-
-    window._save()
-
-    assert len(error_calls) == 1
-    assert consent_prompts == []
-    assert window.logging_var.get() is True
-    assert config.set_calls == []
-
-
-def test_save_rejects_non_finite_numeric_setting(monkeypatch):
-    config = FakeConfig()
-    config.max_recording_duration = 450
-    logger = FakeLogger()
-    error_calls = []
-    destroy_calls = []
-
-    monkeypatch.setattr(settings_module, "is_hotkey_valid", lambda value: True)
-    monkeypatch.setattr(
-        settings_module,
-        "messagebox",
-        SimpleNamespace(
-            askyesno=lambda *args, **kwargs: True,
-            showinfo=lambda *args, **kwargs: None,
-            showerror=lambda *args, **kwargs: error_calls.append((args, kwargs)),
-        ),
-    )
-
-    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
-    window.config = config
-    window.logger = logger
-    window.hotkey_var = FakeValue("ctrl+alt+space")
-    window.model_var = FakeValue("small")
-    window.device_var = FakeValue("cpu")
-    window.lang_var = FakeValue("")
-    window.logging_var = FakeValue(False)
-    window.diagnostic_logging_var = FakeValue(False)
-    window.diagnostic_debug_var = FakeValue(False)
-    window.pause_media_var = FakeValue(True)
-    window.keep_microphone_ready_var = FakeValue(False)
-    window.autostart_var = FakeValue(False)
-    window.ollama_enabled_var = FakeValue(True)
-    window.ollama_endpoint_var = FakeValue("http://localhost:11434")
-    window.ollama_model_name_var = FakeValue("granite4.1:3b")
-    window.ollama_preload_model_var = FakeValue(True)
-    window.numeric_vars = make_numeric_vars(max_recording_duration="inf")
-    window.root = SimpleNamespace(destroy=lambda: destroy_calls.append(True))
-
-    window._save()
-
-    assert config.set_calls == []
-    assert logger.enabled_calls == []
-    assert destroy_calls == []
-    assert window.numeric_vars["max_recording_duration"].get() == "450"
-    assert len(error_calls) == 1
-    assert error_calls[0][1] == {"parent": window.root}
+    assert window.config.set_calls == []
+    assert window.logger.enabled_calls == []
+    set_autostart.assert_not_called()
+    window._close.assert_not_called()
+    settings_module.messagebox.showinfo.assert_not_called()
+    showerror = settings_module.messagebox.showerror
+    showerror.assert_called_once()
+    assert error in showerror.call_args.args[1]
+    assert showerror.call_args.kwargs == {"parent": window.root}
 
 
 @pytest.mark.parametrize(
-    ("endpoint", "model_name"),
+    ("value", "persisted", "enable_logging"),
     [
-        ("", "granite4.1:3b"),
-        ("http://localhost:11434", ""),
+        ("abc", 600, False),
+        ("inf", 450, False),
+        ("abc", DEFAULT_CONFIG["max_recording_duration"], True),
     ],
+    ids=["non-numeric", "non-finite", "with-logging-consent"],
 )
-def test_save_rejects_blank_ollama_settings_when_cleanup_enabled(
-    monkeypatch, endpoint, model_name
+def test_save_rejects_invalid_numeric_setting(
+    autostart_window, value, persisted, enable_logging
 ):
-    config = FakeConfig()
-    logger = FakeLogger()
-    error_calls = []
-    destroy_calls = []
-
-    monkeypatch.setattr(settings_module, "is_hotkey_valid", lambda value: True)
-    monkeypatch.setattr(
-        settings_module,
-        "messagebox",
-        SimpleNamespace(
-            askyesno=lambda *args, **kwargs: True,
-            showinfo=lambda *args, **kwargs: None,
-            showerror=lambda *args, **kwargs: error_calls.append((args, kwargs)),
-        ),
-    )
-
-    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
-    window.config = config
-    window.logger = logger
-    window.hotkey_var = FakeValue("ctrl+alt+space")
-    window.model_var = FakeValue("small")
-    window.device_var = FakeValue("cpu")
-    window.lang_var = FakeValue("")
-    window.logging_var = FakeValue(False)
-    window.diagnostic_logging_var = FakeValue(False)
-    window.diagnostic_debug_var = FakeValue(False)
-    window.pause_media_var = FakeValue(True)
-    window.keep_microphone_ready_var = FakeValue(False)
-    window.autostart_var = FakeValue(False)
-    window.ollama_enabled_var = FakeValue(True)
-    window.ollama_endpoint_var = FakeValue(endpoint)
-    window.ollama_model_name_var = FakeValue(model_name)
-    window.ollama_preload_model_var = FakeValue(True)
-    window.numeric_vars = make_numeric_vars()
-    window.root = SimpleNamespace(destroy=lambda: destroy_calls.append(True))
+    window = autostart_window
+    window.config.max_recording_duration = persisted
+    window.logging_var.set(enable_logging)
+    duration = window.numeric_vars["max_recording_duration"]
+    duration.set(value)
 
     window._save()
 
-    assert config.set_calls == []
-    assert logger.enabled_calls == []
-    assert destroy_calls == []
-    assert len(error_calls) == 1
-    assert "Ollama endpoint and model" in error_calls[0][0][1]
-    assert error_calls[0][1] == {"parent": window.root}
+    assert window.config.set_calls == []
+    assert window.logger.enabled_calls == []
+    window._close.assert_not_called()
+    assert duration.get() == str(persisted)
+    settings_module.messagebox.askyesno.assert_not_called()
+    assert window.logging_var.get() is enable_logging
+    showerror = settings_module.messagebox.showerror
+    showerror.assert_called_once()
+    assert showerror.call_args.kwargs == {"parent": window.root}
 
 
 def test_changed_restart_settings_warns_when_save_clamps_existing_config():
@@ -1496,83 +1254,25 @@ def test_changed_restart_settings_warns_when_save_repairs_invalid_select():
     assert changed_settings == ["Whisper model"]
 
 
-def test_save_rejects_invalid_whisper_language(monkeypatch):
-    config = FakeConfig()
-    logger = FakeLogger()
-    error_calls = []
-    destroy_calls = []
-
-    monkeypatch.setattr(settings_module, "is_hotkey_valid", lambda value: True)
-    monkeypatch.setattr(
-        settings_module,
-        "messagebox",
-        SimpleNamespace(
-            askyesno=lambda *args, **kwargs: True,
-            showinfo=lambda *args, **kwargs: None,
-            showerror=lambda *args, **kwargs: error_calls.append((args, kwargs)),
-        ),
-    )
-
-    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
-    window.config = config
-    window.logger = logger
-    window.hotkey_var = FakeValue("ctrl+alt+space")
-    window.lang_var = FakeValue("englsh")
-    window.root = SimpleNamespace(destroy=lambda: destroy_calls.append(True))
+@pytest.mark.parametrize(
+    ("language", "expected_language"),
+    [("en", "en"), ("English", "English"), ("", None), ("none", None)],
+)
+def test_save_accepts_supported_or_auto_detect_language(
+    autostart_window, monkeypatch, language, expected_language
+):
+    window = autostart_window
+    monkeypatch.setattr(settings_module, "is_autostart_enabled", lambda: False)
+    window.lang_var.set(language)
+    window.ollama_enabled_var.set(False)
+    window.ollama_endpoint_var.set("")
+    window.ollama_model_name_var.set("")
+    window.ollama_preload_model_var.set(False)
 
     window._save()
 
-    assert config.set_calls == []
-    assert logger.enabled_calls == []
-    assert destroy_calls == []
-    assert len(error_calls) == 1
-    assert "Whisper language code or name" in error_calls[0][0][1]
-    assert error_calls[0][1] == {"parent": window.root}
-
-
-@pytest.mark.parametrize("language", ["en", "English", "", "none"])
-def test_save_accepts_supported_or_auto_detect_language(monkeypatch, language):
-    config = FakeConfig()
-    logger = FakeLogger()
-    error_calls = []
-
-    monkeypatch.setattr(settings_module, "is_hotkey_valid", lambda value: True)
-    monkeypatch.setattr(settings_module, "set_autostart", lambda enabled: None)
-    monkeypatch.setattr(
-        settings_module,
-        "messagebox",
-        SimpleNamespace(
-            askyesno=lambda *args, **kwargs: True,
-            showinfo=lambda *args, **kwargs: None,
-            showerror=lambda *args, **kwargs: error_calls.append((args, kwargs)),
-        ),
-    )
-
-    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
-    window.config = config
-    window.logger = logger
-    window.hotkey_var = FakeValue("ctrl+alt+space")
-    window.model_var = FakeValue("small")
-    window.device_var = FakeValue("cpu")
-    window.lang_var = FakeValue(language)
-    window.logging_var = FakeValue(False)
-    window.diagnostic_logging_var = FakeValue(False)
-    window.diagnostic_debug_var = FakeValue(False)
-    window.pause_media_var = FakeValue(True)
-    window.keep_microphone_ready_var = FakeValue(False)
-    window.autostart_var = FakeValue(False)
-    window.ollama_enabled_var = FakeValue(False)
-    window.ollama_endpoint_var = FakeValue("")
-    window.ollama_model_name_var = FakeValue("")
-    window.ollama_preload_model_var = FakeValue(False)
-    window.numeric_vars = make_numeric_vars()
-    window.root = SimpleNamespace(destroy=lambda: None)
-
-    window._save()
-
-    assert error_calls == []
-    expected_language = language if language not in {"", "none"} else None
-    assert ("language", expected_language) in config.set_calls
+    settings_module.messagebox.showerror.assert_not_called()
+    assert ("language", expected_language) in window.config.set_calls
 
 
 def test_slider_number_of_steps_uses_numeric_setting_step():

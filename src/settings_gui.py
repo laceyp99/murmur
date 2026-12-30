@@ -475,7 +475,16 @@ def _listen_for_shortcut(
     return keyboard.hook(intercept, suppress=True)
 
 
-def _return_foreground(previous: int | None, root: tk.Tk) -> None:
+def _settings_row(
+    parent: ctk.CTkScrollableFrame, row: int, *, stretch_column: int = 1
+) -> ctk.CTkFrame:
+    frame = ctk.CTkFrame(parent, fg_color="transparent")
+    frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
+    frame.grid_columnconfigure(stretch_column, weight=1)
+    return frame
+
+
+def _return_foreground(previous: int, root: tk.Tk) -> None:
     """Give focus back if creating the hidden root activated it.
 
     CustomTkinter briefly maps a new root on Windows. Without this, starting the
@@ -483,8 +492,6 @@ def _return_foreground(previous: int | None, root: tk.Tk) -> None:
     Only the hidden root is checked, so a real Murmur window such as Settings
     never has its focus taken away.
     """
-    if not previous:
-        return
     try:
         user32 = ctypes.windll.user32
         user32.IsWindow.argtypes = [wintypes.HWND]
@@ -844,11 +851,8 @@ class SettingsWindow:
         self.setting_vars = {}
         self.numeric_vars: dict[str, tk.StringVar] = {}
         self._logo_image = None
-        self._ollama_test_button = None
         self._ollama_test_in_progress = False
         self._ollama_test_token = None
-        self._update_button: ctk.CTkButton | None = None
-        self._update_status_label: ctk.CTkLabel | None = None
         self._statistics_results = queue.Queue()
         self._statistics_token = None
 
@@ -889,8 +893,7 @@ class SettingsWindow:
         ).grid(row=0, column=1, sticky="w")
         self._add_update_controls(header)
 
-        if self._startup_notice:
-            self._add_startup_notice(row=1)
+        self._add_startup_notice(row=1)
 
         self._hotkey_banner = ctk.CTkFrame(
             self.root, fg_color=_NOTICE_FILL, corner_radius=6
@@ -1322,9 +1325,7 @@ class SettingsWindow:
         ).grid(row=99, column=0, sticky="w", padx=16, pady=(16, 10))
 
     def _add_hotkey_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
-        frame = ctk.CTkFrame(parent, fg_color="transparent")
-        frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
-        frame.grid_columnconfigure(1, weight=1)
+        frame = _settings_row(parent, row)
         ctk.CTkLabel(frame, text="Hotkey").grid(row=0, column=0, sticky="w")
         self._shortcut_label = ctk.CTkLabel(
             frame, anchor="w", font=ctk.CTkFont(weight="bold"), wraplength=360
@@ -1451,9 +1452,7 @@ class SettingsWindow:
         variable: tk.StringVar,
         help_text: str = "",
     ) -> None:
-        frame = ctk.CTkFrame(parent, fg_color="transparent")
-        frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
-        frame.grid_columnconfigure(1, weight=1)
+        frame = _settings_row(parent, row)
         ctk.CTkLabel(frame, text=label, anchor="w").grid(row=0, column=0, sticky="w")
         ctk.CTkEntry(frame, textvariable=variable).grid(
             row=0,
@@ -1472,9 +1471,7 @@ class SettingsWindow:
             ).grid(row=1, column=1, sticky="ew", padx=(16, 0), pady=(4, 0))
 
     def _add_ollama_model_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
-        frame = ctk.CTkFrame(parent, fg_color="transparent")
-        frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
-        frame.grid_columnconfigure(1, weight=1)
+        frame = _settings_row(parent, row)
         ctk.CTkLabel(frame, text="Ollama model", anchor="w").grid(
             row=0, column=0, sticky="w"
         )
@@ -1599,9 +1596,7 @@ class SettingsWindow:
         variable: tk.StringVar | None,
         values: list[str],
     ) -> None:
-        frame = ctk.CTkFrame(parent, fg_color="transparent")
-        frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
-        frame.grid_columnconfigure(1, weight=1)
+        frame = _settings_row(parent, row)
         ctk.CTkLabel(frame, text=label, anchor="w").grid(row=0, column=0, sticky="w")
         state = "disabled" if variable is None else "normal"
         ctk.CTkOptionMenu(frame, variable=variable, values=values, state=state).grid(
@@ -1609,9 +1604,7 @@ class SettingsWindow:
         )
 
     def _add_microphone_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
-        frame = ctk.CTkFrame(parent, fg_color="transparent")
-        frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
-        frame.grid_columnconfigure(0, weight=1)
+        frame = _settings_row(parent, row, stretch_column=0)
         ctk.CTkLabel(frame, text="Microphone", anchor="w").grid(
             row=0, column=0, sticky="w"
         )
@@ -1795,10 +1788,8 @@ class SettingsWindow:
         clear_error: bool = True,
         refresh_backend: bool = False,
     ) -> None:
-        if preference is ... and hasattr(self, "_microphone_choices"):
+        if preference is ...:
             preference = self._selected_microphone()
-        elif preference is ...:
-            preference = self.config.microphone
         refresh_failed = False
         if refresh_backend:
             try:
@@ -1896,9 +1887,7 @@ class SettingsWindow:
         *,
         enabled_by: tk.BooleanVar | None = None,
     ) -> None:
-        frame = ctk.CTkFrame(parent, fg_color="transparent")
-        frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
-        frame.grid_columnconfigure(0, weight=1)
+        frame = _settings_row(parent, row, stretch_column=0)
         switch = ctk.CTkSwitch(frame, text=text, variable=variable)
         switch.grid(row=0, column=0, sticky="w")
         description = None
@@ -2057,28 +2046,21 @@ class SettingsWindow:
                 default_value if setting.value_type == "bool" else str(default_value)
             )
 
-    def _read_config_value(self, key: str) -> object:
-        if hasattr(self.config, "get"):
-            return self.config.get(key, SETTINGS_BY_KEY[key].default)
-        return getattr(self.config, key, SETTINGS_BY_KEY[key].default)
-
     def _changed_restart_settings(self, updated_values: dict[str, object]) -> list[str]:
         changed_restart_settings = []
         for key, new_value in updated_values.items():
             setting = SETTINGS_BY_KEY.get(key)
             if setting is None or not setting.restart_required:
                 continue
-            old_value = _restart_compare_value(self._read_config_value(key), setting)
+            old_value = _restart_compare_value(
+                self.config.get(key, setting.default), setting
+            )
             if old_value != _restart_compare_value(new_value, setting):
                 changed_restart_settings.append(setting.label)
         return changed_restart_settings
 
     def _set_ollama_test_button_busy(self, busy: bool) -> None:
-        button = getattr(self, "_ollama_test_button", None)
-        if button is None:
-            return
-
-        button.configure(
+        self._ollama_test_button.configure(
             state="disabled" if busy else "normal",
             text="Testing…" if busy else "Test Ollama Connection",
         )
@@ -2171,11 +2153,7 @@ class SettingsWindow:
 
     def _render_update_state(self) -> None:
         """Mirror the updater state, polling while a check is in progress."""
-        if (
-            getattr(self, "_closed", False)
-            or self._update_button is None
-            or self._update_status_label is None
-        ):
+        if getattr(self, "_closed", False):
             return
         state = updater.get_state()
         enabled, status = _update_view(state)

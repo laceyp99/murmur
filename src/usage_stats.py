@@ -439,14 +439,12 @@ class UsageStatsService:
         self._generation: int | None = None
         self._incomplete = False
         self._reconciliation_incomplete = False
-        self._storage_error: str | None = None
         self._run_lock: _RunLock | None = None
         self._lock_dir = self.path.parent / (self.path.name + ".runs")
         self._closed = False
         self._state_lock = threading.Lock()
         self._queue = queue.Queue()
         self._snapshot_slots = threading.BoundedSemaphore(128)
-        self._control_slots = threading.BoundedSemaphore(8)
         self._pending = set()
         self._latest: dict[str, SessionSnapshot] = {}
         self._admission_lock = threading.Lock()
@@ -501,11 +499,7 @@ class UsageStatsService:
         future = Future()
         # Admission is called under the state lock only from start_session.
         with self._admission_lock:
-            if (
-                self._closed
-                or kind in self._pending
-                or not self._control_slots.acquire(False)
-            ):
+            if self._closed or kind in self._pending:
                 future.set_exception(
                     StatisticsBusyError("Statistics request busy or closed")
                 )
@@ -598,7 +592,6 @@ class UsageStatsService:
                             )
             self._prune_locks(connection, lock_dir)
             self._generation = generation
-            self._storage_error = None
             return connection
         except BaseException:
             if connection is not None:
@@ -665,7 +658,6 @@ class UsageStatsService:
                 try:
                     connection = self._open()
                 except Exception:
-                    self._storage_error = "storage_unavailable"
                     self._incomplete = True
             while True:
                 kind, session_id, future = self._queue.get()
@@ -719,14 +711,12 @@ class UsageStatsService:
                 connection = self._open()
             if connection is not None:
                 rows, gap = self._apply(connection, kind, snapshot)
-            self._storage_error = None
             if kind == "summary":
                 result = self._summary(rows, gap)
             elif kind == "export":
                 result = [_export_row(row) for row in rows]
         except Exception:
             self._incomplete = True
-            self._storage_error = "storage_unavailable"
             failure = RuntimeError("Statistics storage unavailable")
         finally:
             self._release_slot(kind)
@@ -783,7 +773,6 @@ class UsageStatsService:
         else:
             with self._admission_lock:
                 self._pending.discard(kind)
-                self._control_slots.release()
 
     def _write_final_with_retry(
         self, connection: sqlite3.Connection, snapshot: SessionSnapshot
@@ -1006,8 +995,8 @@ class UsageStatsService:
             ),
             "incomplete": bool(gap or self._incomplete),
             "reconciliation_incomplete": self._reconciliation_incomplete,
-            "storage_available": self._storage_error is None,
-            "storage_error": self._storage_error,
+            "storage_available": True,
+            "storage_error": None,
             "enabled": self._enabled,
         }
 

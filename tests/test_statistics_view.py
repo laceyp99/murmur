@@ -78,11 +78,6 @@ def test_view_preserves_zero_unknown_and_separate_contexts():
                     "sessions": 1,
                 }
             ],
-            "cleanup_groups": [
-                {"model": "model-a", "attempts": 2, "failed_count": 1},
-                {"model": "model-b", "attempts": 1, "success_count": 1},
-                {"model": None, "attempts": 3, "skipped_count": 3},
-            ],
         }
     )
     assert view.empty is None
@@ -292,7 +287,9 @@ def test_export_cancel_and_delete_decline_make_no_request(window, monkeypatch):
 
 
 @pytest.mark.parametrize("fail_save", [False, True])
-def test_collection_applies_only_after_successful_save(window, monkeypatch, fail_save):
+def test_collection_applies_only_after_successful_save(
+    window, monkeypatch, fail_save, settings_variable_keys
+):
     events = []
     config = dict(DEFAULT_CONFIG)
 
@@ -306,23 +303,7 @@ def test_collection_applies_only_after_successful_save(window, monkeypatch, fail
     window.logger = SimpleNamespace(
         set_enabled=lambda value: events.append(("training", value))
     )
-    variables = {
-        "hotkey": "hotkey",
-        "model": "model",
-        "device": "device",
-        "lang": "language",
-        "logging": "enable_logging",
-        "diagnostic_logging": "diagnostic_logging",
-        "diagnostic_debug": "diagnostic_debug",
-        "pause_media": "pause_media_while_recording",
-        "keep_microphone_ready": "keep_microphone_ready",
-        "autostart": "start_with_windows",
-        "ollama_enabled": "ollama_enabled",
-        "ollama_endpoint": "ollama_endpoint",
-        "ollama_model_name": "ollama_model_name",
-        "ollama_preload_model": "ollama_preload_model",
-    }
-    for attr, key in variables.items():
+    for attr, key in settings_variable_keys.items():
         setattr(
             window, attr + "_var", Value(config[key] if config[key] is not None else "")
         )

@@ -44,3 +44,23 @@ def timeout_during_stop() -> Queue:
                 stopped.set()
 
     return StopQueue()
+
+
+@pytest.fixture
+def settings_variable_keys() -> dict[str, str]:
+    return {
+        "hotkey": "hotkey",
+        "model": "model",
+        "device": "device",
+        "lang": "language",
+        "logging": "enable_logging",
+        "diagnostic_logging": "diagnostic_logging",
+        "diagnostic_debug": "diagnostic_debug",
+        "pause_media": "pause_media_while_recording",
+        "keep_microphone_ready": "keep_microphone_ready",
+        "autostart": "start_with_windows",
+        "ollama_enabled": "ollama_enabled",
+        "ollama_endpoint": "ollama_endpoint",
+        "ollama_model_name": "ollama_model_name",
+        "ollama_preload_model": "ollama_preload_model",
+    }
