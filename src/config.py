@@ -4,7 +4,6 @@ Configuration management for murmur.
 
 import contextlib
 import json
-import math
 import os
 import shutil
 import threading
@@ -109,9 +108,7 @@ def _valid_config_value(key: str, value: Any, *, ollama_enabled: bool) -> bool:
         return type(value) is int and low <= value <= high
     if key in _NUMBER_RANGES:
         low, high = _NUMBER_RANGES[key]
-        if type(value) not in (int, float) or not low <= value <= high:
-            return False
-        return type(value) is int or math.isfinite(value)
+        return type(value) in (int, float) and low <= value <= high
     return True
 
 
@@ -333,11 +330,6 @@ class Config:
             )
             return
         self._config.update(persisted)
-
-    def _save(self) -> None:
-        """Save configuration to file."""
-        with self._lock:
-            self._save_config(self._config)
 
     def get(self, key: str, default: Any = None) -> Any:
         """Get a configuration value."""

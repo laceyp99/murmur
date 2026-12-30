@@ -422,7 +422,6 @@ def test_idle_recovery_leaves_new_recording_alone(monkeypatch):
 
 def test_close_interrupts_prepare_wait(monkeypatch):
     recorder, backend = make_ready_recorder(monkeypatch)
-    backend.on_start = None
     opened = threading.Event()
     backend.on_start = lambda stream: opened.set()
     result = []
@@ -546,8 +545,7 @@ def start_fake_recorder(monkeypatch, *, sample_rate=10, max_recording_duration=0
 
 
 def test_recent_blocks_returns_newest_audio_only_while_recording():
-    recorder = AudioRecorder.__new__(AudioRecorder)
-    recorder._lock = __import__("threading").RLock()
+    recorder = AudioRecorder(config=FakeConfig())
     recorder._recording = True
     recorder._audio_data = [np.full((2, 1), value) for value in (1, 2, 3)]
 
@@ -559,13 +557,8 @@ def test_recent_blocks_returns_newest_audio_only_while_recording():
 
 
 def test_audio_callback_hands_block_to_registered_callback():
-    recorder = AudioRecorder.__new__(AudioRecorder)
-    recorder._lock = __import__("threading").RLock()
+    recorder = AudioRecorder(config=FakeConfig())
     recorder._recording = True
-    recorder._audio_data = []
-    recorder._block_callback = None
-    recorder._on_block_callback_error = None
-    recorder._block_callback_failed = False
 
     callback_blocks = []
     recorder.set_block_callback(callback_blocks.append)
@@ -620,13 +613,8 @@ def test_input_overflow_preserves_audio_and_resets_next_recording(
 
 
 def test_audio_callback_logs_error_once_disables_callback_and_keeps_recording(capsys):
-    recorder = AudioRecorder.__new__(AudioRecorder)
-    recorder._lock = __import__("threading").RLock()
+    recorder = AudioRecorder(config=FakeConfig())
     recorder._recording = True
-    recorder._audio_data = []
-    recorder._block_callback = None
-    recorder._on_block_callback_error = None
-    recorder._block_callback_failed = False
 
     callback_errors = []
     callback_calls = []
@@ -657,10 +645,6 @@ def test_audio_callback_logs_error_once_disables_callback_and_keeps_recording(ca
 
 
 def test_start_recording_requires_sounddevice(monkeypatch):
-    class FakeConfig:
-        def get(self, key, default=None):
-            return default
-
     recorder = AudioRecorder(config=FakeConfig())
     monkeypatch.setattr("src.audio.sd", None)
 
@@ -1046,9 +1030,7 @@ def test_failed_preferred_start_does_not_feed_early_blocks_to_live_callback(
 
 
 def test_audio_callback_caps_audio_at_max_recording_duration(monkeypatch):
-    recorder = start_fake_recorder(
-        monkeypatch, sample_rate=10, max_recording_duration=0.5
-    )
+    recorder = start_fake_recorder(monkeypatch)
     callback_blocks = []
     recorder.set_block_callback(lambda block: callback_blocks.append(block.copy()))
 
@@ -1075,9 +1057,7 @@ def test_audio_callback_caps_audio_at_max_recording_duration(monkeypatch):
 
 
 def test_audio_callback_notifies_recording_limit_once(monkeypatch):
-    recorder = start_fake_recorder(
-        monkeypatch, sample_rate=10, max_recording_duration=0.5
-    )
+    recorder = start_fake_recorder(monkeypatch)
     limit_events = []
     recorder.set_recording_limit_callback(limit_events.append)
 

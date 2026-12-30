@@ -444,9 +444,6 @@ class Transcriber:
 
     def _post_process_segment_text(self, text: str) -> str:
         """Clean segment text without forcing document-level punctuation."""
-        if not text:
-            return ""
-
         cleaned_text = self._fix_common_issues(text.strip())
         return re.sub(r"(?:\.\.\.)+$", "", cleaned_text).strip()
 
@@ -482,9 +479,6 @@ class Transcriber:
 
     def _get_audio_duration(self, segment: AudioSegmentLike) -> float:
         """Compute segment duration from the waveform length and sample rate."""
-        if segment.sample_rate <= 0:
-            return 0.0
-
         return len(np.asarray(segment.audio).reshape(-1)) / segment.sample_rate
 
     def _fix_common_issues(self, text: str) -> str:

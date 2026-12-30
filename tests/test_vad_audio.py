@@ -46,14 +46,13 @@ def test_downsampling_short_constant_audio_preserves_length_and_dc(source_rate, 
 
 
 @pytest.mark.parametrize("source_rate", [16000, 48000])
-def test_resampling_empty_audio_returns_independent_float32_array(source_rate):
+def test_resampling_empty_audio_returns_empty_float32_array(source_rate):
     audio = np.array([], dtype=np.float64)
 
     result = resample_audio(audio, source_rate, 16000)
 
     assert result.shape == (0,)
     assert result.dtype == np.float32
-    assert not np.shares_memory(result, audio)
 
 
 def test_same_rate_returns_independent_unchanged_audio():

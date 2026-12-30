@@ -193,9 +193,8 @@ class LiveTranscriptionWorker:
             try:
                 segment = self._queue.get(timeout=self.queue_timeout_seconds)
             except Empty:
-                if self._running:
-                    continue
-                break
+                # The final segment and stop marker can arrive during a timeout.
+                continue
 
             if segment is None or self._cancelled.is_set():
                 break
@@ -215,8 +214,6 @@ class LiveTranscriptionWorker:
         self,
         segment: LiveSegmentLike,
     ) -> TranscriptChunk | None:
-        last_error: Exception | None = None
-
         for attempt_count in range(1, self.max_segment_retries + 2):
             if self._cancelled.is_set():
                 return None
@@ -227,7 +224,6 @@ class LiveTranscriptionWorker:
             except Exception as exc:
                 if self._cancelled.is_set():
                     return None
-                last_error = exc
                 if attempt_count <= self.max_segment_retries:
                     continue
 
@@ -252,10 +248,6 @@ class LiveTranscriptionWorker:
                 latency_seconds=latency_seconds,
             )
 
-        if last_error is not None:
-            self._record_failure(
-                f"Live transcription failed for segment {segment.segment_id}."
-            )
         return None
 
     def _record_failure(self, message: str) -> None:

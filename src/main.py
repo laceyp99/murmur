@@ -296,7 +296,6 @@ class MurmurApp:
         success = self.hotkey_manager.register(
             on_start=self._on_recording_start,
             on_stop=self._on_recording_stop,
-            on_state_change=self._on_state_change,
         )
 
         self._refresh_hotkey_status()
@@ -599,10 +598,6 @@ class MurmurApp:
         self._media_resume_thread = None
         if thread is not None:
             thread.join()
-
-    def _can_cancel(self) -> bool:
-        """Whether the current session can still be discarded before delivery."""
-        return self._get_cancel_session() is not None
 
     def _get_cancel_session(self) -> int | None:
         """Capture the session id before a tray request leaves the UI thread.
@@ -1196,7 +1191,9 @@ class MurmurApp:
             return self.segmenter
 
         try:
-            self.segmenter = self._build_segmenter(sample_rate)
+            self.segmenter = WebRTCVADSegmenter(
+                settings=self._build_vad_settings(sample_rate)
+            )
         except Exception as exc:
             self.segmenter = None
             self._vad_disabled = True
@@ -1204,10 +1201,6 @@ class MurmurApp:
             return None
 
         return self.segmenter
-
-    def _build_segmenter(self, sample_rate: int) -> WebRTCVADSegmenter:
-        """Create a VAD segmenter using the current application config."""
-        return WebRTCVADSegmenter(settings=self._build_vad_settings(sample_rate))
 
     def _start_live_segmentation(self) -> None:
         """Start live VAD segmentation if the runtime supports it."""
@@ -1222,8 +1215,6 @@ class MurmurApp:
         except Exception as exc:
             self._live_vad_disabled = True
             diagnostics.warning("Live VAD unavailable.", exception=exc)
-            self.recorder.set_block_callback(None)
-            self.recorder.set_block_callback_error_handler(None)
             return
 
         worker.start()
@@ -1350,10 +1341,6 @@ class MurmurApp:
         """Handle a recorder block callback failure during live segmentation."""
         diagnostics.error("Live audio callback failed.", exception=exc)
         self._on_live_pipeline_degraded("Live audio callback failed.")
-
-    def _on_state_change(self, state: HotkeyState) -> None:
-        """Handle state changes."""
-        # State logging is handled in other methods
 
 
 def main() -> None:

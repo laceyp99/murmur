@@ -349,14 +349,13 @@ def test_config_set_raises_when_atomic_save_fails(tmp_path, monkeypatch):
     cfg = Config()
     config_file = tmp_path / "murmur" / "config.json"
     original_contents = config_file.read_text(encoding="utf-8")
-    expected_error = getattr(config_module, "ConfigError", Exception)
 
     def fail_replace(source, destination):
         raise OSError("disk full")
 
     monkeypatch.setattr(config_module.os, "replace", fail_replace)
 
-    with pytest.raises(expected_error, match="Failed to write config file"):
+    with pytest.raises(config_module.ConfigError, match="Failed to write config file"):
         cfg.set("model", "medium")
 
     assert cfg.model_name == "small"

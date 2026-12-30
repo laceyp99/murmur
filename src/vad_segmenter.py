@@ -63,7 +63,7 @@ class WebRTCVADSegmenter:
         if mono_audio.size == 0:
             return []
 
-        vad_audio = self._prepare_vad_audio(mono_audio)
+        vad_audio = resample_audio(mono_audio, self.sample_rate, self.vad_sample_rate)
         frames = generate_frames(
             vad_audio,
             sample_rate=self.vad_sample_rate,
@@ -87,12 +87,6 @@ class WebRTCVADSegmenter:
             if segment.end_sample - segment.start_sample
             >= self.min_output_segment_samples
         ]
-
-    def _prepare_vad_audio(self, audio: np.ndarray) -> np.ndarray:
-        """Convert input audio to the waveform used for VAD decisions."""
-        if self.sample_rate == self.vad_sample_rate:
-            return audio.copy()
-        return resample_audio(audio, self.sample_rate, self.vad_sample_rate)
 
     def _map_segments_to_output_samples(
         self,

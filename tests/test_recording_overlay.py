@@ -54,7 +54,6 @@ class FakeMaster:
 
 class FakeView:
     def __init__(self, master, fail_on_show=False):
-        self.master = master
         self.fail_on_show = fail_on_show
         self.shown = []
         self.levels = []
@@ -423,9 +422,6 @@ def test_failed_passive_style_destroys_window_instead_of_showing_it(monkeypatch)
             pass
 
         def attributes(self, *_args):
-            pass
-
-        def configure(self, **_kwargs):
             pass
 
         def winfo_fpixels(self, _value):

@@ -23,8 +23,7 @@ def test_settings_metadata_covers_gui_managed_config_without_sample_rate():
 
     assert set(SETTINGS_BY_KEY) == expected_keys
     setting_tabs = {setting.tab for setting in SETTINGS}
-    assert setting_tabs <= set(TAB_ORDER)
-    assert set(TAB_ORDER) <= setting_tabs
+    assert setting_tabs == set(TAB_ORDER)
 
 
 def test_tabs_have_expected_order_and_settings():
@@ -121,20 +120,12 @@ def test_numeric_text_entry_allows_values_between_slider_steps():
     assert parse_numeric_text("237", vad_padding) == 237
 
 
-def test_non_numeric_text_raises_for_save_parsing():
+@pytest.mark.parametrize("value", ["abc", "inf"])
+def test_invalid_numeric_text_raises_for_save_parsing(value: str):
     timeout = SETTINGS_BY_KEY["ollama_timeout_seconds"]
 
     with pytest.raises(NumericSettingError) as exc_info:
-        parse_numeric_text("abc", timeout)
-
-    assert str(exc_info.value) == "ollama_timeout_seconds"
-
-
-def test_non_finite_numeric_text_raises_for_save_parsing():
-    timeout = SETTINGS_BY_KEY["ollama_timeout_seconds"]
-
-    with pytest.raises(NumericSettingError) as exc_info:
-        parse_numeric_text("inf", timeout)
+        parse_numeric_text(value, timeout)
 
     assert str(exc_info.value) == "ollama_timeout_seconds"
 

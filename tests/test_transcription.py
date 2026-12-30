@@ -1,4 +1,5 @@
 from threading import Event
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -121,9 +122,18 @@ def test_failed_inference_observation_preserves_exception_and_unknown_identity()
 
 
 @pytest.mark.parametrize(
-    "mode", ["disabled", "empty", "unavailable", "failure", "applied"]
+    ("mode", "expected_status", "expected_code"),
+    [
+        ("disabled", "off", "cleanup_disabled"),
+        ("empty", "skipped", "cleanup_empty"),
+        ("unavailable", "unavailable", "cleanup_unavailable"),
+        ("failure", "failed", "cleanup_request_failed"),
+        ("applied", "success", "cleanup_applied"),
+    ],
 )
-def test_finalize_observes_local_and_optional_cleanup_once(mode, monkeypatch):
+def test_finalize_observes_local_and_optional_cleanup_once(
+    mode, expected_status, expected_code, monkeypatch
+):
     config = FakeConfig()
     config.ollama_enabled = mode != "disabled"
 
@@ -133,7 +143,7 @@ def test_finalize_observes_local_and_optional_cleanup_once(mode, monkeypatch):
         def chat(self, *args, **kwargs):
             if mode == "failure":
                 raise RuntimeError("private dictated sentence")
-            return "Private dictated sentence."
+            return "Private dictated sentence!"
 
     transcriber = Transcriber(
         config=config, llm_post_processor=LLMPostProcessor(Client()), device="cpu"
@@ -146,28 +156,15 @@ def test_finalize_observes_local_and_optional_cleanup_once(mode, monkeypatch):
     text = "" if mode == "empty" else "Private dictated sentence."
     with observe_transcription(events.append):
         result = transcriber.finalize_text(text)
-    assert result.text == text
-    # The overlay says "Cleaning up" only when an Ollama request goes out.
+    assert result.text == ("Private dictated sentence!" if mode == "applied" else text)
     assert cleanup_starts == ([True] if mode in {"failure", "applied"} else [])
     # Training data and usage statistics must agree on the cleanup outcome.
-    assert result.cleanup_status == events[-1]["outcome"]
+    assert result.cleanup_status == events[-1]["outcome"] == expected_status
     assert result.cleanup_model == (
         "cached-model" if mode in {"failure", "applied"} else None
     )
     assert [event["stage"] for event in events] == ["local_cleanup", "llm_cleanup"]
-    assert (
-        events[-1]["code"]
-        == {
-            "disabled": "cleanup_disabled",
-            "empty": "cleanup_empty",
-            "unavailable": "cleanup_unavailable",
-            "failure": "cleanup_request_failed",
-            "applied": "cleanup_applied",
-        }[mode]
-    )
-    assert events[-1]["outcome"] == {"disabled": "off", "empty": "skipped"}.get(
-        mode, events[-1]["outcome"]
-    )
+    assert events[-1]["code"] == expected_code
     if mode in {"failure", "applied"}:
         assert events[-1]["metadata"]["cleanup_model"] == "cached-model"
     assert "private" not in repr(events).lower()
@@ -346,51 +343,24 @@ def test_cancel_during_llm_discards_return_and_suppresses_fallback(raises):
     assert processor.calls == ["Hello."]
 
 
-def test_whisper_segment_policy_accepts_likely_speech():
+@pytest.mark.parametrize(
+    ("no_speech_prob", "avg_logprob", "accepted"),
+    [
+        (NO_SPEECH_THRESHOLD - 0.1, LOGPROB_THRESHOLD - 0.5, True),
+        (NO_SPEECH_THRESHOLD + 0.1, LOGPROB_THRESHOLD - 0.5, False),
+        (NO_SPEECH_THRESHOLD + 0.1, LOGPROB_THRESHOLD, False),
+        (NO_SPEECH_THRESHOLD + 0.1, LOGPROB_THRESHOLD + 0.5, True),
+    ],
+    ids=["likely-speech", "weak-voice", "exact-threshold", "high-confidence"],
+)
+def test_whisper_segment_policy_applies_thresholds(
+    no_speech_prob: float, avg_logprob: float, accepted: bool
+) -> None:
     assert (
         _should_accept_whisper_segment(
-            {
-                "no_speech_prob": NO_SPEECH_THRESHOLD - 0.1,
-                "avg_logprob": LOGPROB_THRESHOLD - 0.5,
-            }
+            {"no_speech_prob": no_speech_prob, "avg_logprob": avg_logprob}
         )
-        is True
-    )
-
-
-def test_whisper_segment_policy_drops_weak_high_no_speech_segment():
-    assert (
-        _should_accept_whisper_segment(
-            {
-                "no_speech_prob": NO_SPEECH_THRESHOLD + 0.1,
-                "avg_logprob": LOGPROB_THRESHOLD - 0.5,
-            }
-        )
-        is False
-    )
-
-
-def test_whisper_segment_policy_drops_exact_logprob_threshold():
-    assert (
-        _should_accept_whisper_segment(
-            {
-                "no_speech_prob": NO_SPEECH_THRESHOLD + 0.1,
-                "avg_logprob": LOGPROB_THRESHOLD,
-            }
-        )
-        is False
-    )
-
-
-def test_whisper_segment_policy_keeps_high_confidence_override():
-    assert (
-        _should_accept_whisper_segment(
-            {
-                "no_speech_prob": NO_SPEECH_THRESHOLD + 0.1,
-                "avg_logprob": LOGPROB_THRESHOLD + 0.5,
-            }
-        )
-        is True
+        is accepted
     )
 
 
@@ -406,10 +376,9 @@ def test_whisper_segment_policy_keeps_segments_with_missing_metadata(segment):
     assert _should_accept_whisper_segment(segment) is True
 
 
-def test_transcribe_segments_returns_raw_segment_text_and_final_document_text():
-    fake_model = FakeModel([" hello   ", "world"])
-    transcriber = Transcriber(config=FakeConfig(), model=fake_model, device="cpu")
-    segments = [
+@pytest.fixture
+def two_audio_segments() -> list[AudioData]:
+    return [
         AudioData(
             audio=np.array(samples, dtype=np.float32),
             sample_rate=16000,
@@ -418,7 +387,14 @@ def test_transcribe_segments_returns_raw_segment_text_and_final_document_text():
         for samples in ([0.25, -0.5], [0.5, 0.25])
     ]
 
-    result = transcriber.transcribe_segments(segments)
+
+def test_transcribe_segments_returns_raw_segment_text_and_final_document_text(
+    two_audio_segments: list[AudioData],
+) -> None:
+    fake_model = FakeModel([" hello   ", "world"])
+    transcriber = Transcriber(config=FakeConfig(), model=fake_model, device="cpu")
+
+    result = transcriber.transcribe_segments(two_audio_segments)
 
     assert [segment.text for segment in result.segments] == ["hello", "world"]
     assert result.final.text == "Hello world."
@@ -428,19 +404,13 @@ def test_transcribe_segments_returns_raw_segment_text_and_final_document_text():
     assert np.isclose(np.max(np.abs(fake_model.calls[0]["audio"])), 1.0)
 
 
-def test_transcribe_segments_strip_only_trailing_ellipses_from_segment_text():
+def test_transcribe_segments_strip_only_trailing_ellipses_from_segment_text(
+    two_audio_segments: list[AudioData],
+) -> None:
     fake_model = FakeModel([" hello... ", "world."])
     transcriber = Transcriber(config=FakeConfig(), model=fake_model, device="cpu")
-    segments = [
-        AudioData(
-            audio=np.array(samples, dtype=np.float32),
-            sample_rate=16000,
-            duration=0.1,
-        )
-        for samples in ([0.25, -0.5], [0.5, 0.25])
-    ]
 
-    result = transcriber.transcribe_segments(segments)
+    result = transcriber.transcribe_segments(two_audio_segments)
 
     assert [segment.text for segment in result.segments] == ["hello", "world."]
     assert result.final.text == "Hello world."
@@ -512,7 +482,9 @@ def test_segment_finalization_removes_only_boundary_periods_without_ollama(
     assert result == expected
 
 
-def test_transcribe_segments_skips_filtered_no_speech_segments():
+def test_transcribe_segments_skips_filtered_no_speech_segments(
+    two_audio_segments: list[AudioData],
+) -> None:
     fake_model = FakeModel(
         [
             {
@@ -538,16 +510,8 @@ def test_transcribe_segments_skips_filtered_no_speech_segments():
         ]
     )
     transcriber = Transcriber(config=FakeConfig(), model=fake_model, device="cpu")
-    segments = [
-        AudioData(
-            audio=np.array(samples, dtype=np.float32),
-            sample_rate=16000,
-            duration=0.1,
-        )
-        for samples in ([0.25, -0.5], [0.5, 0.25])
-    ]
 
-    result = transcriber.transcribe_segments(segments)
+    result = transcriber.transcribe_segments(two_audio_segments)
 
     assert [segment.text for segment in result.segments] == ["actual speech"]
     assert result.segments[0].index == 1
@@ -607,8 +571,12 @@ def test_transcribe_single_clip_applies_final_document_cleanup_once():
         duration=0.1,
     )
 
-    result = transcriber.transcribe(audio_data)
+    with patch.object(
+        transcriber, "_post_process_document", wraps=transcriber._post_process_document
+    ) as cleanup:
+        result = transcriber.transcribe(audio_data)
 
+    cleanup.assert_called_once()
     assert result.text == "Multiple spaces."
     assert len(fake_model.calls) == 1
 

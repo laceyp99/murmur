@@ -324,8 +324,6 @@ class HotkeyManager:
             if guard is not None and not guard.claim():
                 return True
             if self._state == HotkeyState.IDLE:
-                if self._request is not None:
-                    self._request.invalidate()
                 request = RecordingRequest()
                 self._request = request
                 self._set_state(HotkeyState.RECORDING)

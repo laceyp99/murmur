@@ -29,7 +29,7 @@ class FakeManager:
         return FakeManager.release
 
     def download_updates(self, info):
-        self.calls.append("download")
+        self.calls.append(("download", info))
         if FakeManager.download_error is not None:
             raise FakeManager.download_error
 
@@ -88,6 +88,7 @@ def test_update_check_sends_only_the_public_repo_url(velopack_install):
 
     assert updater.start_check()
 
+    assert velopack_install.instances
     for manager in velopack_install.instances:
         (source,) = manager.args
         assert manager.kwargs == {}
@@ -97,13 +98,14 @@ def test_update_check_sends_only_the_public_repo_url(velopack_install):
 
 
 def test_found_release_downloads_and_notifies_listener(velopack_install):
-    release = SimpleNamespace()
+    release = object()
     velopack_install.release = release
     notified = []
     updater.set_ready_listener(lambda: notified.append(True))
 
     assert updater.start_check()
 
+    assert velopack_install.instances[-1].calls == ["check", ("download", release)]
     assert updater.get_state() is updater.UpdateState.READY
     assert updater.pending_update() is release
     assert notified == [True]

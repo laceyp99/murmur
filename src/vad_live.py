@@ -47,9 +47,7 @@ class LiveVADSegmentationWorker:
         self.end_padding_frames = self.settings.end_padding_frames
         self.silence_close_frames = self.settings.silence_close_frames
         self.merge_gap_samples = self.settings.merge_gap_samples
-        self.min_segment_samples = int(
-            self.sample_rate * self.settings.min_segment_duration_ms / 1000
-        )
+        self.min_segment_samples = self.settings.min_segment_samples
         self.on_segment = on_segment
         self.queue_timeout_seconds = queue_timeout_seconds
         self.on_worker_degraded = on_worker_degraded
@@ -61,7 +59,6 @@ class LiveVADSegmentationWorker:
         self._cancelled = threading.Event()
         self._degraded = False
         self._last_error: str | None = None
-        self._degraded_notified = False
         self._next_segment_id = 0
         self._processed_samples = 0
         self._pending_block = np.array([], dtype=np.float32)
@@ -130,13 +127,12 @@ class LiveVADSegmentationWorker:
             return self._last_error
 
     def _run(self) -> None:
-        while True:
+        while not self.is_degraded():
             try:
                 audio_block = self._queue.get(timeout=self.queue_timeout_seconds)
             except Empty:
-                if self._running:
-                    continue
-                break
+                # Only the stop marker orders the flush after all accepted blocks.
+                continue
 
             if self._cancelled.is_set():
                 self._clear_pending_audio_state()
@@ -293,8 +289,6 @@ class LiveVADSegmentationWorker:
             try:
                 self.on_segment(self._pending_segment)
             except Exception as exc:
-                self._pending_segment = None
-                self._pending_gap_frames = []
                 self._disable_after_degradation(
                     "Live VAD segment callback failed. Live segmentation disabled.", exc
                 )
@@ -355,11 +349,9 @@ class LiveVADSegmentationWorker:
 
     def _record_degradation(self, message: str) -> bool:
         with self._state_lock:
+            should_notify = not self._degraded
             self._degraded = True
             self._last_error = message
-            should_notify = not self._degraded_notified
-            if should_notify:
-                self._degraded_notified = True
 
         return should_notify
 

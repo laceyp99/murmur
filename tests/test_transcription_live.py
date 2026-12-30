@@ -210,6 +210,24 @@ def test_live_transcription_worker_processes_segments_serially_and_appends_in_or
     assert appended_text == [(0, "first"), (1, "first second")]
 
 
+def test_stop_drains_segment_submitted_during_queue_timeout(timeout_during_stop):
+    accumulator = TranscriptAccumulator()
+    worker = LiveTranscriptionWorker(
+        transcriber=FakeLiveTranscriber({0: "first", 1: "second"}),
+        accumulator=accumulator,
+    )
+    worker._queue = timeout_during_stop
+    worker.start()
+    try:
+        worker.submit_segment(make_segment(0))
+        assert timeout_during_stop.timed_out.wait(2)
+        worker.submit_segment(make_segment(1))
+    finally:
+        worker.stop()
+
+    assert accumulator.get_text() == "first second"
+
+
 def test_live_transcription_worker_skips_empty_transcript_appends():
     appended_text = []
     accumulator = TranscriptAccumulator()

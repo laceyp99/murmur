@@ -103,33 +103,25 @@ def greater_than(left: str, right: str) -> bool:
     return left_key > right_key
 
 
-def sections(text: str) -> list[tuple[str, int]]:
-    """Return (version, start index) for each version heading."""
-    found = []
-    for index, line in enumerate(text.splitlines()):
-        match = HEADING.match(line)
-        if match:
-            found.append((match.group("version"), index))
-    return found
-
-
 def section_body(text: str, version: str) -> str | None:
     """Return the selected release's notes, rejecting an invalid heading date."""
     lines = text.splitlines()
-    found = sections(text)
-    for position, (label, start) in enumerate(found):
-        if label != version:
+    headings = [
+        (index, match)
+        for index, line in enumerate(lines)
+        if (match := HEADING.fullmatch(line))
+    ]
+    for position, (start, match) in enumerate(headings):
+        if match["version"] != version:
             continue
-        match = HEADING.fullmatch(lines[start])
-        # sections() only returns lines that already matched HEADING.
-        heading_date = (match.group("date") or "").strip()  # ty: ignore[missing-union-attribute]
+        heading_date = (match["date"] or "").strip()
         try:
             if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", heading_date):
                 raise ValueError("expected YYYY-MM-DD")
             date.fromisoformat(heading_date)
         except ValueError:
             fail(f"{CHANGELOG_PATH} [{version}] heading needs a valid YYYY-MM-DD date.")
-        end = found[position + 1][1] if position + 1 < len(found) else len(lines)
+        end = headings[position + 1][0] if position + 1 < len(headings) else len(lines)
         return "\n".join(lines[start + 1 : end])
     return None
 
