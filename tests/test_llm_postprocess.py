@@ -875,26 +875,12 @@ def test_llm_post_processor_rejects_assistant_preamble_output():
 
 
 def test_llm_post_processor_allows_transcript_text_with_meta_like_phrases():
-    fake_client = FakeOllamaPackageClient({"response": "ignored"})
-    fake_client.chat_response = {
-        "message": {
-            "content": "I corrected the deployment note as requested.",
-        },
-        "done": True,
-        "done_reason": "stop",
-    }
-    processor = LLMPostProcessor(
-        client=OllamaClient(
-            endpoint="http://localhost:11434",
-            model_name=MODEL_NAME,
-            client=fake_client,
-        )
-    )
+    cleaned = "I corrected the deployment note as requested."
+    processor = LLMPostProcessor(ScriptedClient(cleaned))
 
-    assert (
-        processor.process("I corrected the deployment note as requested.").text
-        == "I corrected the deployment note as requested."
-    )
+    result = processor.process("I corrected the deployment note as requested")
+
+    assert result == CleanupResult(cleaned, "success")
 
 
 def test_llm_post_processor_rejects_length_explosion_output():
@@ -921,44 +907,19 @@ def test_llm_post_processor_rejects_length_explosion_output():
     assert processor.process("Hello world.").text == "Hello world."
 
 
-def test_llm_post_processor_rejects_chat_or_list_shaped_output():
-    fake_client = FakeOllamaPackageClient({"response": "ignored"})
-    fake_client.chat_response = {
-        "message": {
-            "content": "Assistant: Hello, world.\n- Fixed punctuation\n- Corrected capitalization",
-        },
-        "done": True,
-        "done_reason": "stop",
-    }
-    processor = LLMPostProcessor(
-        client=OllamaClient(
-            endpoint="http://localhost:11434",
-            model_name=MODEL_NAME,
-            client=fake_client,
-        )
-    )
+@pytest.mark.parametrize(
+    "output",
+    [
+        "Assistant: Hello, world.",
+        "Hello, world.\n- Fixed punctuation\n- Corrected capitalization",
+        "- Hello, world.",
+    ],
+    ids=["chat-role", "trailing-list", "single-bullet"],
+)
+def test_llm_post_processor_rejects_chat_or_list_shaped_output(output):
+    processor = LLMPostProcessor(ScriptedClient(output))
 
-    assert processor.process("Hello world.").text == "Hello world."
-
-
-def test_llm_post_processor_rejects_single_bullet_output():
-    fake_client = FakeOllamaPackageClient({"response": "ignored"})
-    fake_client.chat_response = {
-        "message": {
-            "content": "- Hello, world.",
-        },
-        "done": True,
-        "done_reason": "stop",
-    }
-    processor = LLMPostProcessor(
-        client=OllamaClient(
-            endpoint="http://localhost:11434",
-            model_name=MODEL_NAME,
-            client=fake_client,
-        )
-    )
-
-    assert processor.process("Hello world.").text == "Hello world."
+    assert processor.process("Hello world.") == CleanupResult("Hello world.", "failed")
 
 
 def test_ollama_client_warm_loads_existing_model_without_generation():

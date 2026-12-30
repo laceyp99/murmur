@@ -5,54 +5,51 @@ from types import SimpleNamespace
 
 import pytest
 
+import src
 from src.tray import TrayManager
 
 
-def test_src_main_imports_without_pystray_backend(monkeypatch):
+@pytest.fixture
+def blocked_pystray(monkeypatch):
     original_import = builtins.__import__
+    attempts = []
 
-    def fake_import(name, global_vars=None, local_vars=None, fromlist=(), level=0):
+    def fake_import(name, *args, **kwargs):
         if name == "pystray" or name.startswith("pystray."):
+            attempts.append(name)
             raise OSError('Bad display name ""')
-        return original_import(name, global_vars, local_vars, fromlist, level)
-
-    for module_name in list(sys.modules):
-        if module_name.startswith(("src.main", "src.tray", "pystray", "Xlib")):
-            sys.modules.pop(module_name, None)
+        return original_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
+    return attempts
 
+
+def test_src_main_imports_without_pystray_backend(monkeypatch, blocked_pystray):
+    # Restore the original modules so entrypoint tests patch the same app they run.
+    for name in ("main", "tray"):
+        monkeypatch.delattr(src, name, raising=False)
+        monkeypatch.delitem(sys.modules, f"src.{name}", raising=False)
     module = importlib.import_module("src.main")
 
     assert module.MurmurApp is not None
+    assert blocked_pystray == []
 
 
-def test_tray_run_noops_when_pystray_import_fails(monkeypatch):
-    original_import = builtins.__import__
-
-    def fake_import(name, global_vars=None, local_vars=None, fromlist=(), level=0):
-        if name == "pystray" or name.startswith("pystray."):
-            raise OSError('Bad display name ""')
-        return original_import(name, global_vars, local_vars, fromlist, level)
-
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-
+def test_tray_run_noops_when_pystray_import_fails(blocked_pystray):
     tray = TrayManager()
     tray.run()
 
+    assert blocked_pystray
     assert tray.icon is None
 
 
-def test_tray_stop_before_run_prevents_icon_creation(monkeypatch):
-    def unexpected_import(*args, **kwargs):
-        raise AssertionError("Stopped tray must not load its backend")
-
+def test_tray_stop_before_run_prevents_icon_creation(blocked_pystray):
     tray = TrayManager()
     tray.stop()
-    monkeypatch.setattr(builtins, "__import__", unexpected_import)
 
     tray.run()
 
+    assert blocked_pystray == []
     assert tray.icon is None
 
 

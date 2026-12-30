@@ -1121,6 +1121,8 @@ def test_start_live_segmentation_registers_recorder_callbacks():
 def test_stop_live_segmentation_clears_recorder_callbacks_and_stops_worker():
     transcriber = FakeTranscriber()
     recorder = FakeRecorder(audio_data=None)
+    recorder.set_block_callback(lambda block: None)
+    recorder.set_block_callback_error_handler(lambda error: None)
     stopped = []
     worker = SimpleNamespace(stop=lambda: stopped.append(True))
 
@@ -2364,14 +2366,14 @@ def test_exit_capture_discards_queued_workers_and_restores_media_once(
     assert events.index("vad.cancel") < events.index("recorder.stop")
     assert events.index("transcription.cancel") < events.index("recorder.stop")
     assert events.index("recorder.stop") < events.index("media.play")
-    assert events.index("media.play") < events.index("vad.stop")
-    assert events.index("media.play") < events.index("transcription.stop")
+    assert events.index("recorder.stop") < events.index("vad.stop")
+    assert events.index("vad.stop") < events.index("transcription.stop")
     assert queued_segments == []
     assert app._session.paused_media_source is None
     assert app.transcriber.audio_calls == []
     assert app.transcriber.segment_calls == []
     assert app.logger.entries == []
-    assert app.recorder.stop_calls == 0
+    assert events.count("recorder.stop") == 1
 
 
 def test_delivery_claim_prevents_cancel_before_copy_returns(monkeypatch, overlay_calls):

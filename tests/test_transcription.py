@@ -1,4 +1,5 @@
 from threading import Event
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -121,9 +122,18 @@ def test_failed_inference_observation_preserves_exception_and_unknown_identity()
 
 
 @pytest.mark.parametrize(
-    "mode", ["disabled", "empty", "unavailable", "failure", "applied"]
+    ("mode", "expected_status", "expected_code"),
+    [
+        ("disabled", "off", "cleanup_disabled"),
+        ("empty", "skipped", "cleanup_empty"),
+        ("unavailable", "unavailable", "cleanup_unavailable"),
+        ("failure", "failed", "cleanup_request_failed"),
+        ("applied", "success", "cleanup_applied"),
+    ],
 )
-def test_finalize_observes_local_and_optional_cleanup_once(mode, monkeypatch):
+def test_finalize_observes_local_and_optional_cleanup_once(
+    mode, expected_status, expected_code, monkeypatch
+):
     config = FakeConfig()
     config.ollama_enabled = mode != "disabled"
 
@@ -133,7 +143,7 @@ def test_finalize_observes_local_and_optional_cleanup_once(mode, monkeypatch):
         def chat(self, *args, **kwargs):
             if mode == "failure":
                 raise RuntimeError("private dictated sentence")
-            return "Private dictated sentence."
+            return "Private dictated sentence!"
 
     transcriber = Transcriber(
         config=config, llm_post_processor=LLMPostProcessor(Client()), device="cpu"
@@ -146,28 +156,15 @@ def test_finalize_observes_local_and_optional_cleanup_once(mode, monkeypatch):
     text = "" if mode == "empty" else "Private dictated sentence."
     with observe_transcription(events.append):
         result = transcriber.finalize_text(text)
-    assert result.text == text
-    # The overlay says "Cleaning up" only when an Ollama request goes out.
+    assert result.text == ("Private dictated sentence!" if mode == "applied" else text)
     assert cleanup_starts == ([True] if mode in {"failure", "applied"} else [])
     # Training data and usage statistics must agree on the cleanup outcome.
-    assert result.cleanup_status == events[-1]["outcome"]
+    assert result.cleanup_status == events[-1]["outcome"] == expected_status
     assert result.cleanup_model == (
         "cached-model" if mode in {"failure", "applied"} else None
     )
     assert [event["stage"] for event in events] == ["local_cleanup", "llm_cleanup"]
-    assert (
-        events[-1]["code"]
-        == {
-            "disabled": "cleanup_disabled",
-            "empty": "cleanup_empty",
-            "unavailable": "cleanup_unavailable",
-            "failure": "cleanup_request_failed",
-            "applied": "cleanup_applied",
-        }[mode]
-    )
-    assert events[-1]["outcome"] == {"disabled": "off", "empty": "skipped"}.get(
-        mode, events[-1]["outcome"]
-    )
+    assert events[-1]["code"] == expected_code
     if mode in {"failure", "applied"}:
         assert events[-1]["metadata"]["cleanup_model"] == "cached-model"
     assert "private" not in repr(events).lower()
@@ -607,8 +604,12 @@ def test_transcribe_single_clip_applies_final_document_cleanup_once():
         duration=0.1,
     )
 
-    result = transcriber.transcribe(audio_data)
+    with patch.object(
+        transcriber, "_post_process_document", wraps=transcriber._post_process_document
+    ) as cleanup:
+        result = transcriber.transcribe(audio_data)
 
+    cleanup.assert_called_once()
     assert result.text == "Multiple spaces."
     assert len(fake_model.calls) == 1
 
