@@ -53,6 +53,15 @@ from .settings_schema import (
     parse_numeric_text,
     settings_for_tab,
 )
+from .settings_theme import (
+    LINE,
+    PANEL,
+    PRIMARY_BUTTON,
+    TRACK,
+    SignalSlider,
+    apply_theme,
+    style_selected_tab,
+)
 from .shortcut import ShortcutCapture, display_shortcut, shortcut_warning
 from .statistics_view import (
     MUTED_TEXT,
@@ -124,7 +133,6 @@ _DANGER_BUTTON: dict[str, Any] = {
 
 _INVALID_RESTART_COMPARE_VALUE = object()
 _APP_DISPLAY_NAME = "murmur"
-_SETTINGS_TITLE = "murmur settings"
 _SETTINGS_WINDOW_GEOMETRY = "760x700"
 _SETTINGS_WINDOW_MIN_SIZE = (700, 640)
 _IMAGE_ICON = 1
@@ -305,6 +313,9 @@ _ollama_connection_test_results = queue.Queue()
 _settings_thread: threading.Thread | None = None
 _settings_thread_lock = threading.Lock()
 _overlay_unavailable = False
+# Fits the longest number setting label.
+_NUMBER_LABEL_WIDTH = 180
+_INVALID_BORDER = ("#C62828", "#EF5350")
 # Startup notice banner colors as (light, dark) pairs.
 _NOTICE_FILL = ("#FFF4D6", "#3A2C13")
 _NOTICE_BORDER = ("#B7791F", "#A87928")
@@ -317,10 +328,9 @@ _METER_LIT: dict[Zone, tuple[str, str]] = {
     "yellow": ("#C99A06", "#E8B923"),
     "red": ("#C62828", "#EF5350"),
 }
-_METER_UNLIT = ("gray74", "gray30")
-_METER_DISABLED = ("gray80", "gray23")
+_METER_UNLIT = TRACK
+_METER_DISABLED = ("#E4EAF2", "#18212E")  # between TRACK and PANEL
 _METER_SCALE_TEXT = ("gray40", "gray60")
-_METER_BACKGROUND = ("gray86", "gray17")  # the General tab's fill
 _METER_BAR_HEIGHT = 8
 _METER_SCALE_GAP = 3
 _METER_POLL_MS = 50
@@ -502,11 +512,11 @@ def _process_ui_request(
 
 def _configure_customtkinter() -> None:
     ctk.set_appearance_mode("system")
-    ctk.set_default_color_theme("blue")
+    apply_theme()
 
 
 class _CenteredOptionMenu(ctk.CTkOptionMenu):
-    """Option menu whose arrow sits in the middle of its darker square."""
+    """Option menu whose arrow sits in the middle of its square."""
 
     def _draw(self, no_color_updates: bool = False) -> None:
         super()._draw(no_color_updates)
@@ -827,7 +837,7 @@ class SettingsWindow:
         self._owns_root = master is None
 
         self.root = ctk.CTk() if self._owns_root else ctk.CTkToplevel(master)
-        self.root.title(_SETTINGS_TITLE)
+        self.root.title(_APP_DISPLAY_NAME)
         self.root.geometry(_SETTINGS_WINDOW_GEOMETRY)
         self.root.minsize(*_SETTINGS_WINDOW_MIN_SIZE)
         self.root.protocol("WM_DELETE_WINDOW", self._close)
@@ -874,7 +884,7 @@ class SettingsWindow:
 
         ctk.CTkLabel(
             header,
-            text=_SETTINGS_TITLE,
+            text="Settings",
             font=ctk.CTkFont(size=24, weight="bold"),
         ).grid(row=0, column=1, sticky="w")
         self._add_update_controls(header)
@@ -904,7 +914,9 @@ class SettingsWindow:
         if self._hotkeys:
             self._show_hotkey_status(self.config.hotkey, self._hotkeys[0].active_hotkey)
 
-        self.tabs = ctk.CTkTabview(self.root)
+        self.tabs = ctk.CTkTabview(
+            self.root, command=lambda: style_selected_tab(self.tabs)
+        )
         self.tabs.grid(row=tabs_row, column=0, sticky="nsew", padx=24, pady=8)
         tab_contents = {}
         for tab_name in TAB_ORDER:
@@ -913,7 +925,7 @@ class SettingsWindow:
             tab.grid_rowconfigure(0, weight=1)
             content = ctk.CTkScrollableFrame(
                 tab,
-                fg_color=("gray86", "gray17"),
+                fg_color=PANEL,
             )
             if sys.platform == "win32":
                 # CTk scrolls 20 units per wheel notch; no public speed option exists.
@@ -921,6 +933,7 @@ class SettingsWindow:
             content.grid(row=0, column=0, sticky="nsew")
             content.grid_columnconfigure(0, weight=1)
             tab_contents[tab_name] = content
+        style_selected_tab(self.tabs)
 
         self.hotkey_var = tk.StringVar(master=self.root, value=self.config.hotkey)
         self.model_var = tk.StringVar(
@@ -1080,7 +1093,7 @@ class SettingsWindow:
             delete=self._purge_training_data,
         )
 
-        ctk.CTkFrame(privacy, height=1, fg_color=("gray65", "gray35")).grid(
+        ctk.CTkFrame(privacy, height=1, fg_color=LINE).grid(
             row=2, column=0, sticky="ew", padx=16, pady=8
         )
         for row, key in enumerate(("diagnostic_logging", "diagnostic_debug"), start=3):
@@ -1115,7 +1128,9 @@ class SettingsWindow:
         ctk.CTkButton(button_bar, text="Cancel", command=self._close).grid(
             row=0, column=1, padx=(0, 8)
         )
-        ctk.CTkButton(button_bar, text="Save", command=self._save).grid(row=0, column=2)
+        ctk.CTkButton(
+            button_bar, text="Save", command=self._save, **PRIMARY_BUTTON
+        ).grid(row=0, column=2)
 
     def _show_hotkey_status(
         self,
@@ -1185,6 +1200,7 @@ class SettingsWindow:
                 width=0,
                 height=24,
                 fg_color="transparent",
+                border_width=0,
                 hover_color=_NOTICE_HOVER,
                 text_color=_NOTICE_ACCENT,
                 font=ctk.CTkFont(size=12, underline=True),
@@ -1232,9 +1248,9 @@ class SettingsWindow:
             table.grid(row=row, column=0, sticky="ew", padx=16)
             row += 1
             for column, heading in enumerate(("Setting", "Saved value", "Now")):
-                ctk.CTkLabel(table, text=heading, text_color="gray60", anchor="w").grid(
-                    row=0, column=column, sticky="w", padx=(0, 18)
-                )
+                ctk.CTkLabel(
+                    table, text=heading, text_color=("gray35", "gray70"), anchor="w"
+                ).grid(row=0, column=column, sticky="w", padx=(0, 18))
             mono = ctk.CTkFont(family="Consolas", size=12)
             for index, repair in enumerate(notice.repairs, start=1):
                 ctk.CTkLabel(table, text=repair.label, anchor="w").grid(
@@ -1260,7 +1276,7 @@ class SettingsWindow:
             ctk.CTkLabel(
                 dialog,
                 text="\n".join(notes),
-                text_color="gray70",
+                text_color=("gray35", "gray70"),
                 anchor="w",
                 justify="left",
                 wraplength=460,
@@ -1739,7 +1755,7 @@ class SettingsWindow:
     def _draw_microphone_meter(self, level: float, *, disabled: bool) -> None:
         canvas = self.microphone_meter
         side = 1 if ctk.get_appearance_mode() == "Dark" else 0
-        canvas.configure(background=_METER_BACKGROUND[side])
+        canvas.configure(background=PANEL[side])
         width = max(canvas.winfo_width(), METER_SEGMENTS * 3)
         gap = 2
         segment = (width - gap * (METER_SEGMENTS - 1)) / METER_SEGMENTS
@@ -1934,53 +1950,65 @@ class SettingsWindow:
 
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=12)
-        frame.grid_columnconfigure(1, weight=1)
+        frame.grid_columnconfigure(2, weight=1)
 
-        ctk.CTkLabel(frame, text=setting.label, anchor="w").grid(
-            row=0, column=0, sticky="w"
-        )
-        value_label = ctk.CTkLabel(frame, text=f"Current: {current_value}")
-        value_label.grid(row=0, column=2, sticky="e", padx=(12, 0))
+        # A shared label width starts every slider at the same x position. Set it
+        # on the label because CustomTkinter does not scale a column's minsize.
+        ctk.CTkLabel(
+            frame, text=setting.label, anchor="w", width=_NUMBER_LABEL_WIDTH
+        ).grid(row=0, column=0, sticky="w")
 
         def on_slider(value: float) -> None:
-            rounded_value = normalize_value(value, setting)
-            entry_var.set(str(rounded_value))
-            value_label.configure(text=f"Current: {rounded_value}")
+            entry_var.set(str(normalize_value(value, setting)))
 
         assert isinstance(setting.min_value, int)
         assert isinstance(setting.max_value, int)
-        slider = ctk.CTkSlider(
+        for column, bound in ((1, setting.min_value), (3, setting.max_value)):
+            ctk.CTkLabel(
+                frame,
+                text=str(bound),
+                width=34,
+                anchor="e" if column == 1 else "w",
+                font=ctk.CTkFont(size=11),
+                text_color=("gray35", "gray70"),
+            ).grid(row=0, column=column, padx=4)
+        SignalSlider(
             frame,
             from_=setting.min_value,
             to=setting.max_value,
             number_of_steps=_slider_number_of_steps(setting),
             variable=slider_var,
             command=on_slider,
+        ).grid(row=0, column=2, sticky="ew")
+
+        entry = ctk.CTkEntry(
+            frame,
+            textvariable=entry_var,
+            width=72,
+            justify="right",
+            font=ctk.CTkFont(size=14, weight="bold"),
         )
-        slider.grid(row=1, column=1, sticky="ew", padx=(16, 12), pady=(6, 0))
+        entry.grid(row=0, column=4, sticky="e", padx=(4, 0))
+        entry_border = entry.cget("border_color")
 
         def on_entry_change(*_args: str) -> None:
             try:
                 parsed_value = parse_numeric_text(entry_var.get(), setting)
             except NumericSettingError:
-                value_label.configure(text="Current: invalid")
+                entry.configure(border_color=_INVALID_BORDER)
                 return
-            slider_var.set(parsed_value)
-            value_label.configure(text=f"Current: {parsed_value}")
+            # A drag has already moved the slider, so don't redraw it here.
+            if normalize_value(slider_var.get(), setting) != parsed_value:
+                slider_var.set(parsed_value)
+            entry.configure(border_color=entry_border)
+
+        def show_saved_value(_event: tk.Event) -> None:
+            """Replace an out-of-range entry with the value Save would store."""
+            with contextlib.suppress(NumericSettingError):
+                entry_var.set(str(parse_numeric_text(entry_var.get(), setting)))
 
         entry_var.trace_add("write", on_entry_change)
-        ctk.CTkEntry(frame, textvariable=entry_var, width=88).grid(
-            row=1, column=2, sticky="e", pady=(6, 0)
-        )
-        ctk.CTkLabel(
-            frame,
-            text=(
-                f"Min {setting.min_value:g} | Max {setting.max_value:g} | "
-                f"Default {setting.default}"
-            ),
-            anchor="w",
-            text_color=("gray35", "gray70"),
-        ).grid(row=2, column=1, sticky="w", padx=(16, 0), pady=(4, 0))
+        entry.bind("<FocusOut>", show_saved_value)
         if setting.help_text:
             ctk.CTkLabel(
                 frame,
@@ -1988,10 +2016,8 @@ class SettingsWindow:
                 anchor="w",
                 justify="left",
                 text_color=("gray35", "gray70"),
-                wraplength=520,
-            ).grid(
-                row=3, column=1, columnspan=2, sticky="ew", padx=(16, 0), pady=(4, 0)
-            )
+                wraplength=620,
+            ).grid(row=1, column=0, columnspan=5, sticky="w", pady=(4, 0))
 
     def _collect_numeric_values(self) -> dict[str, int] | None:
         numeric_values = {}
