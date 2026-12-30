@@ -167,9 +167,9 @@ The completed LLM output is accepted only if it still looks like transcript
 text. The gate rejects output when it is:
 
 - Empty.
-- Prefixed with common assistant-style preambles.
-- Opened with "sure", "certainly", or "of course" when the dictation did not
-  open with the same words. Filler and repeated words are ignored.
+- Opened with an assistant-style phrase the dictation did not open with, such as
+  "sure", "of course", or "here's the cleaned transcript". Filler and repeated
+  words in the dictation are ignored.
 - Much longer than the input.
 - Markdown heading shaped.
 - List shaped.

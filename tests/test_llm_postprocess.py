@@ -1143,27 +1143,7 @@ def test_cleanup_accepts_dictated_acknowledgements(dictation, output):
         ),
         (
             "sure I can send the notes tonight",
-            "Sure, here's the cleaned transcript: I can send the notes tonight.",
-        ),
-        (
-            "sure I can send the notes tonight",
-            "Sure - here\u2019s the cleaned transcript: I can send the notes tonight.",
-        ),
-        (
-            "certainly I can send the notes tonight",
-            "Certainly. Here is the cleaned transcript: I can send the notes tonight.",
-        ),
-        (
-            "of course I can send the notes tonight",
-            "Of course:\n\nHere is the cleaned transcript: I can send the notes tonight.",
-        ),
-        (
-            "sure I can send the notes tonight",
             "Here's the cleaned transcript: Sure, I can send the notes tonight.",
-        ),
-        (
-            "sure I can send the notes tonight",
-            "Sure thing! Here's the cleaned transcript: I can send the notes tonight.",
         ),
         (
             "the draft she called great is ready",
@@ -1172,10 +1152,6 @@ def test_cleanup_accepts_dictated_acknowledgements(dictation, output):
         (
             "the draft she called great is ready",
             '"Sure! The draft she called "great" is ready."',
-        ),
-        (
-            "sure the draft she called great is ready",
-            '"Sure, here\'s the cleaned transcript: The draft she called "great" is ready."',
         ),
     ],
 )

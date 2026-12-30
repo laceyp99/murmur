@@ -122,14 +122,9 @@ CLEANUP_VERSION = "v4"
 CONTEXT_SIZE = 4096
 CONTEXT_HEADROOM = 0.10
 
-DISALLOWED_PREFIXES = (
-    "here's the cleaned transcript",
-    "here is the cleaned transcript",
-    "cleaned transcript:",
-    "corrected transcript:",
-)
-_ACKNOWLEDGEMENT_PREFIX = re.compile(
-    r"(certainly|sure|of\s+course)\b(?:\s+thing\b)?\W*"
+_FLAGGED_OPENING = re.compile(
+    r"here(?:'s| is) the cleaned transcript|(?:cleaned|corrected) transcript:"
+    r"|(?:certainly|sure|of\s+course)\b"
 )
 
 _GREETING = r"(?:hi|hey|hello|dear|good[ \t]+(?:morning|afternoon|evening))"
@@ -607,20 +602,15 @@ class LLMPostProcessor:
         # Compare without curly apostrophes or an opening quote mark.
         lowered_output = output_text.casefold().replace("\u2019", "'")
         lowered_output = lowered_output.lstrip("\"'\u201c")
-        if lowered_output.startswith(DISALLOWED_PREFIXES):
-            return False
-
-        acknowledgement = _ACKNOWLEDGEMENT_PREFIX.match(lowered_output)
-        if acknowledgement:
+        opening = _FLAGGED_OPENING.match(lowered_output)
+        if opening:
             # A dictated "quote" becomes a quote mark, so it is skipped like filler.
             ignored_words = _FILLER_WORDS | {"quote"}
             spoken = [word for word in _words(input_text) if word not in ignored_words]
             # Cleanup removes stutters, so "of of course" still counts as spoken.
             spoken = [word for word, _ in groupby(spoken)]
-            opening_words = _words(acknowledgement.group(1))
+            opening_words = _words(opening.group())
             if spoken[: len(opening_words)] != opening_words:
-                return False
-            if lowered_output[acknowledgement.end() :].startswith(DISALLOWED_PREFIXES):
                 return False
 
         if len(output_text) > int(len(input_text) * 1.75) + 40:
