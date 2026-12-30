@@ -7,13 +7,25 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
-## [0.2.21] - 2026-12-29
+## [0.2.22] - 2026-12-29
 
 ### Fixed
 
 - Ollama cleanup no longer throws away its result when you start a dictation with "sure", "certainly", or "of course".
 - Cleanup is less likely to answer a dictated request, such as "sure clean up the transcript", instead of cleaning it up.
 - Cleanup keeps all the quotation marks when your text starts and ends with separate quoted phrases.
+
+## [0.2.21] - 2026-12-29
+
+### Changed
+
+- The Settings window has a new navy and blue look that matches the Murmur logo, with matching colors for Windows light mode. Only **Save** is brightly colored, so it stands out from the other buttons.
+- The Settings title bar now says just **murmur**, and the heading beside the logo says **Settings**.
+- Number settings line up in one row, with a glowing slider between its lowest and highest values. A value that isn't a number gets a red border as you type.
+
+### Fixed
+
+- In Windows light mode, the **Details** window for repaired settings now has readable column headings and notes, including the name of your backup file.
 
 ## [0.2.20] - 2026-12-28
 

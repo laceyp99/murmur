@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import customtkinter as ctk
 
+from .settings_theme import LINE, RAISED
 from .usage_stats import EXPORT_COLUMNS
 
 if TYPE_CHECKING:
@@ -387,8 +388,8 @@ def build_statistics_view(summary: StatisticsSummary) -> StatisticsView:
 
 # Statistics charts: (light, dark) pairs, drawn with placed frames so they
 # follow CustomTkinter's DPI scaling and appearance mode.
-_STAT_CARD = ("gray80", "gray22")
-_STAT_TRACK = ("gray68", "gray30")
+_STAT_CARD = RAISED
+_STAT_TRACK = LINE
 _STAT_BAR = ("#2F6FC4", "#4A8FE7")
 _STAT_BAR_MUTED = ("#9DBDE8", "#2E4D78")
 _OUTCOME_COLORS = {
