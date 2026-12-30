@@ -143,12 +143,7 @@ class TrayManager:
         try:
             import pystray
             from pystray import MenuItem
-        except Exception as exc:
-            diagnostics.warning("Tray unavailable.", exception=exc)
-            self.icon = None
-            return
 
-        try:
             menu = pystray.Menu(
                 MenuItem(
                     lambda text: f"Status: {self._status_text}",
