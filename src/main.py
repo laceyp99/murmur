@@ -746,6 +746,7 @@ class MurmurApp:
         if not self._cancel_event.is_set():
             self.tray.set_status("Finalizing...")
         finalization_started_at = time.perf_counter()
+        live_segmenter = self.live_segmenter
 
         try:
             audio_data = self.recorder.stop_recording()
@@ -773,6 +774,13 @@ class MurmurApp:
         check_cancelled(self._cancel_event)
 
         if audio_data is not None:
+            # A persistent stream can still be handing off the last captured block.
+            # Compare only after VAD has flushed its partial frame and joined.
+            if (
+                live_segmenter is not None
+                and live_segmenter.processed_samples != audio_data.audio.size
+            ):
+                self._on_live_pipeline_degraded("Live VAD missed recorded audio.")
             self._finalize_recording(
                 audio_data,
                 finalization_started_at=finalization_started_at,
@@ -1219,9 +1227,14 @@ class MurmurApp:
 
         worker.start()
         self.live_segmenter = worker
-        self.recorder.set_block_callback_error_handler(
-            self._on_live_block_callback_error
-        )
+        session = self._session
+
+        def on_block_error(exc: Exception) -> None:
+            # The recorder may already have captured this handler when Stop detaches it.
+            diagnostics.error("Live audio callback failed.", exception=exc)
+            self._mark_live_degraded(session, "Live audio callback failed.")
+
+        self.recorder.set_block_callback_error_handler(on_block_error)
         self.recorder.set_block_callback(
             worker.submit_audio_block, replay_buffered=True
         )
@@ -1330,17 +1343,15 @@ class MurmurApp:
 
     def _on_live_pipeline_degraded(self, message: str) -> None:
         """Mark the live pipeline degraded and record it once per recording."""
-        session = self._session
+        self._mark_live_degraded(self._session, message)
+
+    @staticmethod
+    def _mark_live_degraded(session: Session | None, message: str) -> None:
         if session is None or session.live_degraded_reason is not None:
             return
 
         session.live_degraded_reason = message
         diagnostics.warning("Live processing degraded. Full recording preserved.")
-
-    def _on_live_block_callback_error(self, exc: Exception) -> None:
-        """Handle a recorder block callback failure during live segmentation."""
-        diagnostics.error("Live audio callback failed.", exception=exc)
-        self._on_live_pipeline_degraded("Live audio callback failed.")
 
 
 def main() -> None:

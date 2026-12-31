@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.24] - 2026-12-30
+
+### Fixed
+
+- With **Keep microphone ready** enabled, stopping just after speaking could cut off the last phrase. Murmur now uses the full recording if live processing missed audio.
+
 ## [0.2.23] - 2026-12-30
 
 ### Fixed

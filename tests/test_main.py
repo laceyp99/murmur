@@ -1100,7 +1100,13 @@ def test_start_live_segmentation_registers_recorder_callbacks():
     assert worker.start_calls == 1
     assert app.live_segmenter is worker
     assert recorder.block_callback == worker.submit_audio_block
-    assert recorder.block_callback_error_handler == app._on_live_block_callback_error
+    handler = recorder.block_callback_error_handler
+    handler(RuntimeError("queue submit failed"))
+    assert app._session.live_degraded_reason == "Live audio callback failed."
+
+    app._session = Session(1, committed_request())
+    handler(RuntimeError("late failure"))
+    assert app._session.live_degraded_reason is None
 
 
 def test_stop_live_segmentation_clears_recorder_callbacks_and_stops_worker():
@@ -1121,17 +1127,6 @@ def test_stop_live_segmentation_clears_recorder_callbacks_and_stops_worker():
     assert recorder.block_callback_error_handler is None
     assert stopped == [True]
     assert app.live_segmenter is None
-
-
-def test_on_live_block_callback_error_marks_pipeline_degraded_once(overlay_calls):
-    transcriber = FakeTranscriber()
-    app = make_app(segmenter=None, transcriber=transcriber)
-
-    app._on_live_block_callback_error(RuntimeError("queue submit failed"))
-    app._on_live_block_callback_error(RuntimeError("later failure"))
-
-    assert app._session.live_degraded_reason == "Live audio callback failed."
-    assert overlay_calls == []
 
 
 def test_recording_limit_handler_records_limit_and_uses_stop_flow():
@@ -1438,6 +1433,90 @@ def test_on_recording_start_leaves_recorder_reusable_after_failed_stream_start(
     # The recording pulse is requested only after the input stream started.
     assert overlay_calls[1:] == ["stream-started", ("recording", 2, "")]
     app.recorder.close()
+
+
+@pytest.mark.parametrize(
+    "mode", ["timely", "partial-frame", "delayed", "late-error", "cancel"]
+)
+def test_stop_during_last_block_handoff(monkeypatch, mode):
+    app = make_app(segmenter=None, transcriber=FakeTranscriber())
+    app.logger = FakeLogger()
+    app.hotkey_manager = FakeHotkeyManager()
+    app.media_controller = FakeMediaController()
+    app._vad_disabled = True  # Exercise full-clip transcription on fallback.
+    recorder = app.recorder = main_module.AudioRecorder(
+        config={"keep_microphone_ready": True, "sample_rate": 16000}
+    )
+    recorder._stream = SimpleNamespace(active=True)
+    recorder._recording = True
+    copied = []
+    monkeypatch.setattr(
+        main_module, "copy_to_clipboard", lambda text: copied.append(text) or True
+    )
+    speech = iter([True, False, True, True])
+    worker = main_module.LiveVADSegmentationWorker(
+        vad=SimpleNamespace(is_speech=lambda *_: next(speech)),
+        on_segment=app._on_live_segment_ready,
+        frame_duration_ms=10,
+        min_segment_duration_ms=10,
+        silence_duration_ms=10,
+        start_padding_ms=0,
+        end_padding_ms=0,
+        merge_gap_ms=0,
+    )
+    app._start_live_transcription()
+    app.live_segmenter = worker
+    worker.start()
+    recorder.set_block_callback(worker.submit_audio_block)
+    first = np.ones((320, 1), dtype=np.float32)
+    final = np.full((319 if mode == "partial-frame" else 320, 1), 0.5, dtype=np.float32)
+    recorder._audio_callback(first, 320, None, None)
+    entered, release = threading.Event(), threading.Event()
+
+    def deliver_final(block):
+        entered.set()
+        if not release.wait(3):
+            return
+        if mode == "late-error":
+            raise RuntimeError("old session delivery failed")
+        worker.submit_audio_block(block)
+
+    recorder.set_block_callback(deliver_final)
+    delivery = threading.Thread(
+        target=recorder._audio_callback, args=(final, len(final), None, None)
+    )
+    delivery.start()
+    try:
+        assert entered.wait(2)
+        timely = mode in {"timely", "partial-frame"}
+        if timely:
+            release.set()
+            delivery.join(2)
+            assert not delivery.is_alive()
+        if mode == "cancel":
+            app._on_recording_cancel(app._session.id)
+        else:
+            stop_current(app)
+        assert timely or delivery.is_alive()
+        next_blocks = []
+        recorder.set_block_callback(next_blocks.append)
+    finally:
+        release.set()
+        delivery.join(2)
+
+    assert not delivery.is_alive()
+    recorder._recording = True
+    recorder._audio_callback(first, 320, None, None)
+    np.testing.assert_array_equal(next_blocks, [first])
+    if mode in {"delayed", "late-error"}:
+        assert copied == ["Fallback text."]
+        [clip] = app.transcriber.audio_calls
+        np.testing.assert_array_equal(
+            clip.audio, np.concatenate([first, final]).ravel()
+        )
+    else:
+        assert app.transcriber.audio_calls == []
+        assert copied == ([] if mode == "cancel" else ["FINAL:live-0 live-1"])
 
 
 def test_on_recording_stop_finalizes_live_pipeline_and_resumes_media(

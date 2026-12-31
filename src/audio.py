@@ -615,6 +615,9 @@ class AudioRecorder:
             return True
         except Exception as exc:
             with self._lock:
+                # A late failure must not detach the next session's callback.
+                if callback is not self._block_callback:
+                    return False
                 should_report = not self._block_callback_failed
                 self._block_callback_failed = True
                 self._block_callback = None

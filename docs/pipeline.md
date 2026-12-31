@@ -236,7 +236,8 @@ Peak normalization then scales each clip to full scale.
 ### Finalization
 
 When recording stops, murmur stops capture, flushes pending VAD state, drains
-queued live transcription work, and first checks the per-recording degraded flag.
+queued live transcription work, and checks whether live VAD processed as many
+samples as the recorder captured. A mismatch marks the live path degraded.
 If the live path is healthy and its accumulator contains text,
 `finalize_segment_texts()` joins the ordered chunks and performs the final
 cleanup pass.

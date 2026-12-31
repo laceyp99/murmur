@@ -53,6 +53,7 @@ flowchart LR
     VadCallback["Live segment callback failure"] --> Degraded
     WhisperFail["Live Whisper segment failure after retry"] --> Degraded
     StopCheck["Worker degraded during stop"] --> Degraded
+    Handoff["Live VAD sample count differs from recording"] --> Degraded
 
     Degraded --> FullFallback["Fallback to full recording at finalization"]
     Disabled --> FullFallback

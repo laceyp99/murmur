@@ -116,6 +116,11 @@ class LiveVADSegmentationWorker:
                 self._queue.put(None)
         self._join_worker_thread()
 
+    @property
+    def processed_samples(self) -> int:
+        """After stop, count all input samples including silence and the unpadded tail."""
+        return self._processed_samples
+
     def is_degraded(self) -> bool:
         """Return whether live VAD has degraded for this worker."""
         with self._state_lock:
