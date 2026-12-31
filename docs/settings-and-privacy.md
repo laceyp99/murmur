@@ -64,14 +64,25 @@ flowchart LR
 | Tab | Controls | Runtime effect |
 | --- | --- | --- |
 | General | Hotkey, microphone, keep microphone ready, Windows startup, media pause | Hotkey changes apply immediately while idle. Microphone preference applies at the next recording. Keeping the microphone ready requires restart. Media pause and startup settings apply without a restart. |
-| VAD | Aggressiveness, speech padding, silence-to-stop duration | Applied to the VAD workers created for recordings; the UI requests a restart after changes. |
-| Transcription | Whisper model, device, language, maximum recording duration | Used by startup-created recorder/transcriber components; restart after changes. |
+| Speech Detection | Ignore background noise, extra audio around speech, pause between phrases | Applied to the VAD workers created for recordings; the UI requests a restart after changes. |
+| Transcription | Whisper model, run transcription on (GPU or CPU), language, stop recording after | Used by startup-created recorder/transcriber components; restart after changes. |
 | LLM Cleanup | Enablement, endpoint, model picker, timeout, preload, connection test | The final pass is optional; endpoint/model/preload changes require restart according to the UI notice. |
 | Data Privacy | Diagnostics, training data and separate delete actions | Diagnostic changes apply on save. Training data settings apply to subsequent finalizations. Deletion is immediate after confirmation. |
 | Statistics | Local collection, refresh, CSV export, delete session history | Collection changes apply to the next session. Existing sessions retain their start-time choice. History is shared across worktrees under the same Windows account. |
 
-Numeric controls have both a slider, labeled with its minimum and maximum, and an
-editable number field. Values are clamped to the configured bounds when you leave
+**Ignore background noise** sets the WebRTC VAD (voice activity detection)
+aggressiveness. Its levels are saved in `vad_aggressiveness` as numbers:
+Minimal is 0, Low is 1 (the default), Medium is 2, and High is 3. Higher levels
+ignore more noise but may cut off quiet speech.
+
+**Language** defaults to **Detect automatically**. Type part of a name to filter
+the list, then press Enter or click a language. Save rejects text that isn't in
+the list.
+
+Other numeric controls have both a slider, labeled with its minimum and maximum, and an
+editable number field with its unit beside it. **Pause between phrases** is shown
+in seconds and saved in milliseconds. **Stop recording after** is shown in
+minutes and saved in seconds, so `0.5` means 30 seconds. Values are clamped to the configured bounds when you leave
 the field or save. Non-numeric or non-finite input turns the field's border red while you
 type. It also blocks Save, restores that field's persisted value in the UI, and
 leaves `config.json` unchanged. Reset controls change only the current UI
@@ -83,7 +94,8 @@ that defaults to 16,000 Hz and is not exposed in the window. See
 [Advanced manual configuration](#advanced-manual-configuration) if you need to
 change it.
 
-On CPU-only builds, **Transcription > Device** shows only `cpu` and is disabled.
+On CPU-only builds, **Transcription > Run transcription on** shows only **CPU** and is
+disabled.
 Resetting the tab or saving other settings preserves the saved device preference.
 
 **Microphone** lets you choose the Windows default or a specific input.
@@ -260,30 +272,30 @@ console warning, so use Settings to retry and see registry errors.
 
 ## Diagnostic logs
 
-To troubleshoot background dictation, turn on **Enable diagnostic logging**
+To troubleshoot background dictation, set **Diagnostic logging** to **Basic**
 under **Data Privacy**, save, and reproduce the problem. Diagnostics include
 startup, capture, transcription, fallback and clipboard outcomes.
-For per-segment timings, turn on **Include debug details** before reproducing the problem.
-Turning off diagnostic logging dims and disables this switch. Murmur remembers
-your debug preference for the next time you enable diagnostic logging.
-Both options default to off. Debug details apply to the file only.
+For per-segment timings, choose **Detailed** before reproducing the problem.
+The default is **Paused**, which writes nothing new and keeps existing logs.
+Pausing remembers **Detailed**, and Settings shows it as the last level used.
+Detailed entries apply to the file only.
 
-![Data Privacy with Include debug details disabled while diagnostic logging is off](images/data-privacy.png)
+![Data Privacy with diagnostic logging paused](images/data-privacy.png)
 
 Diagnostics use predefined messages and limited fields such as elapsed time
 and error categories. They exclude dictated text, vocabulary contents, audio
-and raw exception messages, even with debug details enabled. Diagnostics and
+and raw exception messages, even when set to **Detailed**. Diagnostics and
 training data are independent. Turning on one leaves the other unchanged.
 
 Choose **Open Logs Folder** to find `%APPDATA%\murmur\logs\murmur.log`.
 
 For microphone problems, search for `Idle microphone callbacks stalled`,
-`Microphone capture stalled`, or `Empty capture`. Debug details show whether
+`Microphone capture stalled`, or `Empty capture`. **Detailed** logs show whether
 Murmur opened the selected input, used a fallback, or reused an open stream.
 
 Murmur keeps the current file and up to four backups of about 1 MB each.
 Older logs expire by size, so they can remain indefinitely on a quiet system.
-To stop collection and remove existing files, turn off diagnostic logging,
+To stop collection and remove existing files, set **Diagnostic logging** to **Paused**,
 save, then choose **Delete Diagnostic Logs** and confirm. This leaves
 training data and usage statistics intact.
 

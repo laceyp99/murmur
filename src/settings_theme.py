@@ -102,8 +102,13 @@ def style_selected_tab(tabs: ctk.CTkTabview) -> None:
 
     CTkTabview has one text color for every tab, so set each button directly.
     """
-    selected = tabs.get()
-    for name, button in tabs._segmented_button._buttons_dict.items():
+    style_selected_segment(tabs._segmented_button)
+
+
+def style_selected_segment(segments: ctk.CTkSegmentedButton) -> None:
+    """Keep the selected segment readable on the accent color."""
+    selected = segments.get()
+    for name, button in segments._buttons_dict.items():
         button.configure(text_color=ON_ACCENT if name == selected else TEXT)
 
 

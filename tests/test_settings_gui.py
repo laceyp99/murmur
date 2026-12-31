@@ -1,5 +1,4 @@
 import queue
-import tkinter as tk
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -20,20 +19,30 @@ def test_device_menu_and_tab_reset_match_torch_build(monkeypatch, cuda_build):
     menu = Mock()
     monkeypatch.setattr(settings_module.ctk, "CTkOptionMenu", menu)
     window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
+    monkeypatch.setattr(settings_module.tk, "StringVar", TracedValue)
+    window.root = Mock()
     window.setting_vars = {}
-    window.device_var = FakeValue("cuda")
+    window.device_var = TracedValue(value="cuda")
 
     window._add_device_row(None, 1)
 
     options = menu.call_args.kwargs
-    assert options["values"] == (["cuda", "cpu"] if cuda_build else ["cpu"])
+    assert options["values"] == (["NVIDIA GPU", "CPU"] if cuda_build else ["CPU"])
     assert options["state"] == ("normal" if cuda_build else "disabled")
-    assert options["variable"] is (window.device_var if cuda_build else None)
     assert window.device_var.get() == "cuda"
 
-    window.device_var.set("cpu")
+    if cuda_build:
+        assert options["variable"].get() == "NVIDIA GPU"
+        options["command"]("CPU")
+        assert window.device_var.get() == "cpu"
+        assert options["variable"].get() == "CPU"
+    else:
+        assert options["variable"] is None
+        window.device_var.set("cpu")
     window._reset_tab_to_defaults("Transcription")
     assert window.device_var.get() == ("cuda" if cuda_build else "cpu")
+    if cuda_build:
+        assert options["variable"].get() == "NVIDIA GPU"
 
 
 def test_overlay_cancel_dispatch_uses_latest_callback_and_session(monkeypatch):
@@ -107,6 +116,22 @@ class FakeValue:
         self._value = value
 
 
+class TracedValue(FakeValue):
+    """Stand-in for tk.StringVar that runs its write traces."""
+
+    def __init__(self, master=None, value=None):
+        super().__init__(value)
+        self.traces = []
+
+    def trace_add(self, _mode, callback):
+        self.traces.append(callback)
+
+    def set(self, value):
+        super().set(value)
+        for callback in self.traces:
+            callback()
+
+
 class FakeConfig:
     def __init__(self):
         self.enable_logging = False
@@ -176,25 +201,42 @@ def test_save_diagnostics_independently_of_training(
     assert window.config.get("logging_consent_updated_at") is None
 
 
-def test_debug_switch_tracks_logging_without_clearing_preference(monkeypatch):
-    interpreter = tk.Tcl()
-    logging_enabled = tk.BooleanVar(interpreter, value=False)
-    debug = tk.BooleanVar(interpreter, value=True)
-    switch = Mock()
-    monkeypatch.setattr(settings_module.ctk, "CTkFrame", Mock())
-    monkeypatch.setattr(settings_module.ctk, "CTkLabel", Mock())
-    monkeypatch.setattr(settings_module.ctk, "CTkSwitch", Mock(return_value=switch))
+@pytest.mark.parametrize(
+    ("enabled", "debug", "name"),
+    [
+        (False, False, "Paused"),
+        (False, True, "Paused"),
+        (True, False, "Basic"),
+        (True, True, "Detailed"),
+    ],
+)
+def test_diagnostics_choice_shows_and_sets_both_settings(
+    monkeypatch, enabled, debug, name
+):
+    fake_ctk = Mock()
+    choices = fake_ctk.CTkSegmentedButton.return_value
+    choices._buttons_dict = {}
+    monkeypatch.setattr(settings_module, "ctk", fake_ctk)
     window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
-    window._add_switch(
-        None, 0, "Include debug details", debug, "Help", enabled_by=logging_enabled
-    )
+    window.diagnostic_logging_var = TracedValue(value=enabled)
+    window.diagnostic_debug_var = TracedValue(value=debug)
 
-    assert switch.configure.call_args.kwargs["state"] == "disabled"
-    logging_enabled.set(True)
-    assert switch.configure.call_args.kwargs["state"] == "normal"
-    logging_enabled.set(False)
-    assert switch.configure.call_args.kwargs["state"] == "disabled"
-    assert debug.get()
+    window._add_diagnostics_row(Mock(), 0)
+
+    choices.set.assert_called_with(name)
+    choose = fake_ctk.CTkSegmentedButton.call_args.kwargs["command"]
+    for choice, expected in (
+        ("Detailed", (True, True)),
+        ("Paused", (False, True)),
+        ("Basic", (True, False)),
+        ("Paused", (False, False)),
+    ):
+        choose(choice)
+        choices.set.assert_called_with(choice)
+        assert (
+            window.diagnostic_logging_var.get(),
+            window.diagnostic_debug_var.get(),
+        ) == expected
 
 
 def test_open_training_folder_without_enabling_logging(
@@ -461,8 +503,8 @@ def make_numeric_vars(**overrides):
     values = {
         "vad_aggressiveness": "1",
         "vad_padding_ms": "220",
-        "vad_silence_duration_ms": "400",
-        "max_recording_duration": "300",
+        "vad_silence_duration_ms": "0.4",
+        "max_recording_duration": "5",
         "ollama_timeout_seconds": "60",
     }
     values.update(overrides)
@@ -1076,7 +1118,7 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
     assert logger.enabled_calls == [True]
     assert set_autostart_calls == [True]
     assert len(info_calls) == 1
-    assert "Device" in info_calls[0][0][1]
+    assert "Run transcription on" in info_calls[0][0][1]
     assert "Keep microphone ready" in info_calls[0][0][1]
     assert info_calls[0][1] == {"parent": window.root}
 
@@ -1158,7 +1200,7 @@ def test_save_retries_preferred_and_keeps_other_changes_on_failure(
     ("variable", "value", "error"),
     [
         ("hotkey_var", "not-a-real-key", "valid hotkey"),
-        ("lang_var", "englsh", "Whisper language code or name"),
+        ("lang_var", "englsh", "Language from the list"),
         ("ollama_endpoint_var", "", "Ollama endpoint and model"),
         ("ollama_model_name_var", "", "Ollama endpoint and model"),
     ],
@@ -1211,7 +1253,7 @@ def test_save_rejects_invalid_numeric_setting(
     assert window.config.set_calls == []
     assert window.logger.enabled_calls == []
     window._close.assert_not_called()
-    assert duration.get() == str(persisted)
+    assert float(duration.get()) * 60 == persisted
     settings_module.messagebox.askyesno.assert_not_called()
     assert window.logging_var.get() is enable_logging
     showerror = settings_module.messagebox.showerror
@@ -1229,7 +1271,7 @@ def test_changed_restart_settings_warns_when_save_clamps_existing_config():
         {"max_recording_duration": 1800}
     )
 
-    assert changed_settings == ["Maximum recording duration"]
+    assert changed_settings == ["Stop recording after"]
 
 
 def test_changed_restart_settings_warns_when_existing_numeric_config_is_invalid():
@@ -1240,7 +1282,7 @@ def test_changed_restart_settings_warns_when_existing_numeric_config_is_invalid(
 
     changed_settings = window._changed_restart_settings({"vad_aggressiveness": 1})
 
-    assert changed_settings == ["VAD aggressiveness"]
+    assert changed_settings == ["Ignore background noise"]
 
 
 def test_changed_restart_settings_warns_when_save_repairs_invalid_select():
@@ -1292,7 +1334,7 @@ def test_reset_tab_to_defaults_preserves_other_tab_edits():
         "model": model_var,
     }
 
-    window._reset_tab_to_defaults("VAD")
+    window._reset_tab_to_defaults("Speech Detection")
 
     assert hotkey_var.get() == "ctrl+alt+p"
     assert vad_var.get() == "220"
@@ -1674,3 +1716,31 @@ def test_ollama_model_warning_only_for_unusable_choice(name, expected):
     models = {"chat:4b": True, "embed:1b": False}
 
     assert settings_module._ollama_model_warning(name, models) == expected
+
+
+@pytest.mark.parametrize(
+    ("saved", "name"), [(0, "Minimal"), (1, "Low"), (2, "Medium"), (3, "High")]
+)
+def test_noise_levels_show_and_store_the_saved_number(monkeypatch, saved, name):
+    fake_ctk = Mock()
+    levels = fake_ctk.CTkSegmentedButton.return_value
+    levels._buttons_dict = {}
+    monkeypatch.setattr(settings_module, "ctk", fake_ctk)
+    monkeypatch.setattr(settings_module.tk, "StringVar", TracedValue)
+    setting = settings_module.SETTINGS_BY_KEY["vad_aggressiveness"]
+    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
+    window.root = Mock()
+    window.config = {"vad_aggressiveness": saved}
+    window.numeric_vars = {}
+    window.setting_vars = {}
+
+    window._add_level_row(Mock(), 0, setting)
+
+    levels.set.assert_called_with(name)
+    choose = fake_ctk.CTkSegmentedButton.call_args.kwargs["command"]
+    choose("High")
+    choose(name)
+    assert window._collect_numeric_values() == {"vad_aggressiveness": saved}
+
+    window._reset_tab_to_defaults("Speech Detection")
+    levels.set.assert_called_with("Low")

@@ -34,6 +34,7 @@ from .input_devices import (
     list_input_devices,
     resolve_input_device,
 )
+from .language_picker import LanguagePicker
 from .llm_postprocess import OllamaClient, check_ollama_connection
 from .logger import get_logger
 from .microphone_test import (
@@ -49,6 +50,7 @@ from .settings_schema import (
     SETTINGS_BY_KEY,
     TAB_ORDER,
     NumericSettingError,
+    format_number,
     normalize_value,
     parse_numeric_text,
     settings_for_tab,
@@ -60,6 +62,7 @@ from .settings_theme import (
     TRACK,
     SignalSlider,
     apply_theme,
+    style_selected_segment,
     style_selected_tab,
 )
 from .shortcut import ShortcutCapture, display_shortcut, shortcut_warning
@@ -315,6 +318,11 @@ _settings_thread_lock = threading.Lock()
 _overlay_unavailable = False
 # Fits the longest number setting label.
 _NUMBER_LABEL_WIDTH = 180
+_DIAGNOSTICS_PAUSED_DETAILED = (
+    "Paused, last set to Detailed. "
+    "Logs never include audio, dictated text or vocabulary."
+)
+_DEVICE_NAMES = {"cuda": "NVIDIA GPU", "cpu": "CPU"}
 _INVALID_BORDER = ("#C62828", "#EF5350")
 # Startup notice banner colors as (light, dark) pairs.
 _NOTICE_FILL = ("#FFF4D6", "#3A2C13")
@@ -1020,8 +1028,8 @@ class SettingsWindow:
             self.keep_microphone_ready_var,
         )
 
-        vad = tab_contents["VAD"]
-        self._add_number_row(vad, 0, SETTINGS_BY_KEY["vad_aggressiveness"])
+        vad = tab_contents["Speech Detection"]
+        self._add_level_row(vad, 0, SETTINGS_BY_KEY["vad_aggressiveness"])
         self._add_number_row(vad, 1, SETTINGS_BY_KEY["vad_padding_ms"])
         self._add_number_row(vad, 2, SETTINGS_BY_KEY["vad_silence_duration_ms"])
 
@@ -1034,13 +1042,7 @@ class SettingsWindow:
             ["tiny", "base", "small", "medium", "large"],
         )
         self._add_device_row(transcription, 1)
-        self._add_text_row(
-            transcription,
-            2,
-            "Language",
-            self.lang_var,
-            "Leave blank or enter none for automatic language detection.",
-        )
+        self._add_language_row(transcription, 2)
         self._add_number_row(
             transcription,
             3,
@@ -1099,21 +1101,10 @@ class SettingsWindow:
         ctk.CTkFrame(privacy, height=1, fg_color=LINE).grid(
             row=2, column=0, sticky="ew", padx=16, pady=8
         )
-        for row, key in enumerate(("diagnostic_logging", "diagnostic_debug"), start=3):
-            setting = SETTINGS_BY_KEY[key]
-            self._add_switch(
-                privacy,
-                row,
-                setting.label,
-                self.setting_vars[key],
-                setting.help_text,
-                enabled_by=self.diagnostic_logging_var
-                if key == "diagnostic_debug"
-                else None,
-            )
+        self._add_diagnostics_row(privacy, 3)
         self._add_privacy_actions(
             privacy,
-            row=5,
+            row=4,
             open_text="Open Logs Folder",
             open_folder=self._open_logs_folder,
             delete_text="Delete Diagnostic Logs",
@@ -1450,7 +1441,6 @@ class SettingsWindow:
         row: int,
         label: str,
         variable: tk.StringVar,
-        help_text: str = "",
     ) -> None:
         frame = _settings_row(parent, row)
         ctk.CTkLabel(frame, text=label, anchor="w").grid(row=0, column=0, sticky="w")
@@ -1460,15 +1450,22 @@ class SettingsWindow:
             sticky="ew",
             padx=(16, 0),
         )
-        if help_text:
-            ctk.CTkLabel(
-                frame,
-                text=help_text,
-                anchor="w",
-                justify="left",
-                text_color=("gray35", "gray70"),
-                wraplength=520,
-            ).grid(row=1, column=1, sticky="ew", padx=(16, 0), pady=(4, 0))
+
+    def _add_language_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
+        setting = SETTINGS_BY_KEY["language"]
+        frame = _settings_row(parent, row)
+        ctk.CTkLabel(frame, text=setting.label, anchor="w").grid(
+            row=0, column=0, sticky="nw"
+        )
+        LanguagePicker(frame, self.lang_var).grid(
+            row=0, column=1, sticky="ew", padx=(16, 0)
+        )
+        ctk.CTkLabel(
+            frame,
+            text=setting.help_text,
+            anchor="w",
+            text_color=("gray35", "gray70"),
+        ).grid(row=1, column=1, sticky="ew", padx=(16, 0), pady=(4, 0))
 
     def _add_ollama_model_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
         frame = _settings_row(parent, row)
@@ -1580,12 +1577,26 @@ class SettingsWindow:
         cuda_build = torch.backends.cuda.is_built()
         if cuda_build:
             self.setting_vars["device"] = self.device_var
+        label = SETTINGS_BY_KEY["device"].label
+        if not cuda_build:
+            self._add_select_row(parent, row, label, None, [_DEVICE_NAMES["cpu"]])
+            return
+
+        # The menu shows friendly names while device_var keeps the config value.
+        name_var = tk.StringVar(
+            master=self.root, value=_DEVICE_NAMES[self.device_var.get()]
+        )
+        devices = {name: device for device, name in _DEVICE_NAMES.items()}
         self._add_select_row(
             parent,
             row,
-            "Device",
-            self.device_var if cuda_build else None,
-            list(SETTINGS_BY_KEY["device"].choices) if cuda_build else ["cpu"],
+            label,
+            name_var,
+            list(devices),
+            command=lambda name: self.device_var.set(devices[name]),
+        )
+        self.device_var.trace_add(
+            "write", lambda *_args: name_var.set(_DEVICE_NAMES[self.device_var.get()])
         )
 
     def _add_select_row(
@@ -1595,13 +1606,14 @@ class SettingsWindow:
         label: str,
         variable: tk.StringVar | None,
         values: list[str],
+        command: Callable[[str], None] | None = None,
     ) -> None:
         frame = _settings_row(parent, row)
         ctk.CTkLabel(frame, text=label, anchor="w").grid(row=0, column=0, sticky="w")
         state = "disabled" if variable is None else "normal"
-        ctk.CTkOptionMenu(frame, variable=variable, values=values, state=state).grid(
-            row=0, column=1, sticky="ew", padx=(16, 0)
-        )
+        ctk.CTkOptionMenu(
+            frame, variable=variable, values=values, state=state, command=command
+        ).grid(row=0, column=1, sticky="ew", padx=(16, 0))
 
     def _add_microphone_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
         frame = _settings_row(parent, row, stretch_column=0)
@@ -1884,46 +1896,19 @@ class SettingsWindow:
         text: str,
         variable: tk.BooleanVar,
         help_text: str = "",
-        *,
-        enabled_by: tk.BooleanVar | None = None,
     ) -> None:
         frame = _settings_row(parent, row, stretch_column=0)
         switch = ctk.CTkSwitch(frame, text=text, variable=variable)
         switch.grid(row=0, column=0, sticky="w")
-        description = None
         if help_text:
-            description = ctk.CTkLabel(
+            ctk.CTkLabel(
                 frame,
                 text=help_text,
                 anchor="w",
                 justify="left",
                 text_color=("gray35", "gray70"),
                 wraplength=620,
-            )
-            description.grid(row=1, column=0, sticky="ew", pady=(4, 0))
-
-        if enabled_by is not None:
-            button = switch.cget("button_color")
-            progress = switch.cget("progress_color")
-            muted = switch.cget("text_color_disabled")
-
-            def sync_state(*_args: str) -> None:
-                enabled = enabled_by.get()
-                switch.configure(
-                    state="normal" if enabled else "disabled",
-                    button_color=button if enabled else muted,
-                    progress_color=progress if enabled else ("gray75", "gray35"),
-                )
-                if description is not None:
-                    description.configure(
-                        text_color=("gray35", "gray70") if enabled else muted
-                    )
-
-            sync_state()
-            trace = enabled_by.trace_add("write", sync_state)
-            frame.bind(
-                "<Destroy>", lambda _event: enabled_by.trace_remove("write", trace)
-            )
+            ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
 
     def _add_number_row(
         self, parent: ctk.CTkScrollableFrame, row: int, setting: SettingMetadata
@@ -1932,7 +1917,9 @@ class SettingsWindow:
             self.config.get(setting.key, setting.default),
             setting,
         )
-        entry_var = tk.StringVar(master=self.root, value=str(current_value))
+        entry_var = tk.StringVar(
+            master=self.root, value=format_number(current_value, setting)
+        )
         slider_var = tk.DoubleVar(master=self.root, value=current_value)
         self.numeric_vars[setting.key] = entry_var
         self.setting_vars[setting.key] = entry_var
@@ -1948,15 +1935,19 @@ class SettingsWindow:
         ).grid(row=0, column=0, sticky="w")
 
         def on_slider(value: float) -> None:
-            entry_var.set(str(normalize_value(value, setting)))
+            entry_var.set(format_number(normalize_value(value, setting), setting))
 
         assert isinstance(setting.min_value, int)
         assert isinstance(setting.max_value, int)
-        for column, bound in ((1, setting.min_value), (3, setting.max_value)):
+        low, high = setting.bound_labels or (
+            f"{setting.min_value} {setting.unit}",
+            f"{setting.max_value} {setting.unit}",
+        )
+        for column, bound in ((1, low), (3, high)):
             ctk.CTkLabel(
                 frame,
-                text=str(bound),
-                width=34,
+                text=bound,
+                width=48,
                 anchor="e" if column == 1 else "w",
                 font=ctk.CTkFont(size=11),
                 text_color=("gray35", "gray70"),
@@ -1974,10 +1965,13 @@ class SettingsWindow:
             frame,
             textvariable=entry_var,
             width=72,
-            justify="right",
+            justify="center",
             font=ctk.CTkFont(size=14, weight="bold"),
         )
         entry.grid(row=0, column=4, sticky="e", padx=(4, 0))
+        ctk.CTkLabel(frame, text=setting.unit, anchor="w", width=28).grid(
+            row=0, column=5, padx=(6, 0)
+        )
         entry_border = entry.cget("border_color")
 
         def on_entry_change(*_args: str) -> None:
@@ -1994,7 +1988,8 @@ class SettingsWindow:
         def show_saved_value(_event: tk.Event) -> None:
             """Replace an out-of-range entry with the value Save would store."""
             with contextlib.suppress(NumericSettingError):
-                entry_var.set(str(parse_numeric_text(entry_var.get(), setting)))
+                value = parse_numeric_text(entry_var.get(), setting)
+                entry_var.set(format_number(value, setting))
 
         entry_var.trace_add("write", on_entry_change)
         entry.bind("<FocusOut>", show_saved_value)
@@ -2006,7 +2001,100 @@ class SettingsWindow:
                 justify="left",
                 text_color=("gray35", "gray70"),
                 wraplength=620,
-            ).grid(row=1, column=0, columnspan=5, sticky="w", pady=(4, 0))
+            ).grid(row=1, column=0, columnspan=6, sticky="w", pady=(4, 0))
+
+    def _add_level_row(
+        self, parent: ctk.CTkScrollableFrame, row: int, setting: SettingMetadata
+    ) -> None:
+        """Show a small whole-number setting as named levels.
+
+        The variable holds the number, so saving and resetting work like any
+        other numeric setting.
+        """
+        assert isinstance(setting.min_value, int)
+        minimum = setting.min_value
+        names = setting.level_names
+        current_value = normalize_value(
+            self.config.get(setting.key, setting.default), setting
+        )
+        value_var = tk.StringVar(master=self.root, value=str(current_value))
+        self.numeric_vars[setting.key] = value_var
+        self.setting_vars[setting.key] = value_var
+
+        levels, _ = self._add_choice_row(
+            parent,
+            row,
+            setting,
+            names,
+            lambda name: value_var.set(str(minimum + names.index(name))),
+        )
+
+        def show_level(*_args: str) -> None:
+            levels.set(names[normalize_value(value_var.get(), setting) - minimum])
+            style_selected_segment(levels)
+
+        show_level()
+        value_var.trace_add("write", show_level)
+
+    def _add_diagnostics_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
+        """Edit the logging and debug settings as one choice."""
+        setting = SETTINGS_BY_KEY["diagnostic_logging"]
+
+        def choose(name: str) -> None:
+            # Pausing keeps the debug preference.
+            if name != "Paused":
+                self.diagnostic_debug_var.set(name == "Detailed")
+            self.diagnostic_logging_var.set(name != "Paused")
+
+        levels, description = self._add_choice_row(
+            parent, row, setting, ("Paused", "Basic", "Detailed"), choose
+        )
+
+        def show_state(*_args: str) -> None:
+            enabled = self.diagnostic_logging_var.get()
+            debug = self.diagnostic_debug_var.get()
+            if enabled:
+                levels.set("Detailed" if debug else "Basic")
+            else:
+                levels.set("Paused")
+            description.configure(
+                text=_DIAGNOSTICS_PAUSED_DETAILED
+                if debug and not enabled
+                else setting.help_text
+            )
+            style_selected_segment(levels)
+
+        show_state()
+        self.diagnostic_logging_var.trace_add("write", show_state)
+        self.diagnostic_debug_var.trace_add("write", show_state)
+
+    def _add_choice_row(
+        self,
+        parent: ctk.CTkScrollableFrame,
+        row: int,
+        setting: SettingMetadata,
+        names: tuple[str, ...],
+        command: Callable[[str], None],
+    ) -> tuple[ctk.CTkSegmentedButton, ctk.CTkLabel]:
+        """Add a row of buttons with one selected, and return it and its description."""
+        frame = ctk.CTkFrame(parent, fg_color="transparent")
+        frame.grid(row=row, column=0, sticky="ew", padx=16, pady=12)
+        frame.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(
+            frame, text=setting.label, anchor="w", width=_NUMBER_LABEL_WIDTH
+        ).grid(row=0, column=0, sticky="w")
+        choices = ctk.CTkSegmentedButton(frame, values=list(names), command=command)
+        choices.grid(row=0, column=1, sticky="ew", padx=(16, 0))
+        description = ctk.CTkLabel(
+            frame,
+            text=setting.help_text,
+            anchor="w",
+            justify="left",
+            text_color=("gray35", "gray70"),
+            wraplength=620,
+        )
+        description.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        return choices, description
 
     def _collect_numeric_values(self) -> dict[str, int] | None:
         numeric_values = {}
@@ -2019,14 +2107,14 @@ class SettingsWindow:
                     self.config.get(setting.key, setting.default),
                     setting,
                 )
-                variable.set(str(persisted_value))
+                variable.set(format_number(persisted_value, setting))
                 messagebox.showerror(
                     _APP_DISPLAY_NAME,
                     f"Please enter a number for {setting.label}.",
                     parent=self.root,
                 )
                 return None
-            variable.set(str(parsed_value))
+            variable.set(format_number(parsed_value, setting))
             numeric_values[key] = parsed_value
         return numeric_values
 
@@ -2040,6 +2128,8 @@ class SettingsWindow:
                 continue
 
             default_value = normalize_value(setting.default, setting)
+            if setting.control == "number":
+                default_value = format_number(default_value, setting)
             if setting.value_type == "optional_str" and default_value is None:
                 default_value = ""
             variable.set(
@@ -2526,7 +2616,7 @@ class SettingsWindow:
         if lang is not None and not _is_whisper_language(lang):
             messagebox.showerror(
                 _APP_DISPLAY_NAME,
-                "Please enter a valid Whisper language code or name for Language.",
+                "Please choose a Language from the list.",
                 parent=self.root,
             )
             return None
