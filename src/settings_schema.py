@@ -119,7 +119,7 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         min_value=50,
         max_value=800,
         step=10,
-        help_text="Extra audio kept around detected speech starts and stops.",
+        help_text="Extra audio around speech. More padding can delay live transcription.",
         restart_required=True,
     ),
     SettingMetadata(
@@ -132,7 +132,7 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         min_value=100,
         max_value=1500,
         step=25,
-        help_text="How long silence must last before murmur finalizes a speech segment.",
+        help_text="Minimum silence before closing a segment. Speech padding can extend the wait.",
         restart_required=True,
     ),
     SettingMetadata(
