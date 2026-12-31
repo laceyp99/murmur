@@ -6,6 +6,7 @@ import runpy
 import sys
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,6 +14,7 @@ import pytest
 
 from src.config import DEFAULT_CONFIG, StartupNotice
 from src.hotkey import HotkeyManager, HotkeyState, RecordingRequest
+from src.logger import DataLogger
 from src.session import Session, Stage
 
 main_module = pytest.importorskip("src.main")
@@ -206,12 +208,6 @@ class FakeLogger:
 
     def is_enabled(self):
         return self.enabled
-
-    def get_entry_count(self):
-        return 0
-
-    def get_total_duration(self):
-        return 0.0
 
 
 class FakeHotkeyManager:
@@ -584,6 +580,39 @@ def test_optional_microphone_warmup_precedes_hotkey_registration(
     assert prepared == [True]
     assert manager.register_calls == [DEFAULT_CONFIG["hotkey"]]
     assert overlay_calls == [(main_module.HIDDEN, 0, "")]
+
+
+@pytest.mark.parametrize(
+    "contents", [b"null\n", b'{"text":"\xc3', None], ids=["null", "truncated", "locked"]
+)
+def test_start_does_not_need_training_history(
+    contents, tmp_path, monkeypatch, capsys, overlay_calls
+):
+    config = FakeStartupConfig(DEFAULT_CONFIG["hotkey"])
+    config.enable_logging = True
+    monkeypatch.setattr("src.logger.get_config", lambda: config)
+    app = make_start_app(config, FakeStartupHotkeyManager(config, config.hotkey))
+    app.logger = DataLogger(tmp_path)
+    metadata = app.logger.metadata_file
+    metadata.write_bytes(contents or b"{}\n")
+    if contents is None:
+        original_open = Path.open
+
+        def locked_open(path, *args, **kwargs):
+            if path == metadata:
+                raise PermissionError("locked")
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", locked_open)
+
+    app.start()
+
+    assert app.tray.statuses == ["Ready"]
+    assert overlay_calls == [(main_module.HIDDEN, 0, "")]
+    assert (
+        "Privacy notice: raw WAV audio and transcription text"
+        in capsys.readouterr().out
+    )
 
 
 def test_start_reports_temporary_shortcut_without_resetting_preference(overlay_calls):

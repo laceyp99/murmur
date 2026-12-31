@@ -7,6 +7,13 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.25] - 2026-12-30
+
+### Fixed
+
+- Murmur now starts even when the training log is locked or damaged.
+- If saving training data fails, Murmur tries to remove the new audio file. An existing recording with the same timestamp stays intact.
+
 ## [0.2.24] - 2026-12-30
 
 ### Fixed
