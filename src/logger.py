@@ -4,6 +4,7 @@ Logs audio recordings and transcriptions for fine-tuning datasets.
 """
 
 import json
+import os
 import shutil
 import threading
 import wave
@@ -124,8 +125,14 @@ class DataLogger:
                     cleanup_version=cleanup_version,
                 )
 
-                with self.metadata_file.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(asdict(log_entry), ensure_ascii=False) + "\n")
+                row = json.dumps(asdict(log_entry), ensure_ascii=False).encode("utf-8")
+                with self.metadata_file.open("a+b") as f:
+                    # Keep a truncated last row separate without decoding past entries.
+                    if f.seek(0, os.SEEK_END):
+                        f.seek(-1, os.SEEK_END)
+                        if f.read(1) != b"\n":
+                            row = b"\n" + row
+                    f.write(row + b"\n")
 
             except Exception as e:
                 if created_wav is not None:

@@ -77,6 +77,21 @@ def test_training_write_failure_omits_private_data(monkeypatch, tmp_path, capsys
     assert not list(data_logger.audio_dir.glob("*.wav"))
 
 
+def test_save_after_truncated_metadata_starts_a_new_row(monkeypatch, tmp_path):
+    monkeypatch.setattr(logger_module, "get_config", lambda: FakeConfig())
+    logger = DataLogger(tmp_path)
+    truncated = b'{"transcription":"\xc3'
+    logger.metadata_file.write_bytes(truncated)
+
+    assert logger.log(make_audio_data(), "Café") is not None
+    assert logger.log(make_audio_data(), "Next") is not None
+
+    damaged, first, second = logger.metadata_file.read_bytes().splitlines()
+    assert damaged == truncated
+    assert json.loads(first)["transcription"] == "Café"
+    assert json.loads(second)["transcription"] == "Next"
+
+
 def test_failed_metadata_append_removes_only_new_wav(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(logger_module, "get_config", lambda: FakeConfig())
     logger = DataLogger(tmp_path)

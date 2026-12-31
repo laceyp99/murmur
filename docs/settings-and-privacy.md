@@ -305,10 +305,15 @@ flowchart TB
     Metadata -->|append failed| Rollback
 ```
 
-Murmur shows a privacy notice at startup when training logging is enabled.
-It does not read past transcripts to start dictation. If saving a recording
-fails, Murmur tries to remove the new WAV and warns if it cannot. A crash or
-file lock can still leave an incomplete recording in the training folder.
+Murmur starts without reading past transcripts. If the last log entry is
+incomplete, the next save starts on a new line. If saving fails, Murmur
+tries to remove the new WAV. A crash or file lock can still leave an
+incomplete recording in the training folder.
+
+The startup privacy notice for training logging and any warning about a
+failed WAV removal go to the console (when present) and the diagnostic log
+(when enabled). The packaged app has no console, and diagnostic logging is
+off by default.
 
 Choose **Open Training Data Folder** in **Data Privacy** to open
 `%APPDATA%\murmur\training_data\` in File Explorer. If the folder is missing,
