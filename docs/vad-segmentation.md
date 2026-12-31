@@ -59,11 +59,12 @@ stateDiagram-v2
     InSpeech --> InSpeech: speech frame
     InSpeech --> CountingSilence: silence frame
     CountingSilence --> InSpeech: speech frame resets silence run
-    CountingSilence --> CountingSilence: silence below close threshold
-    CountingSilence --> SealSegment: silence threshold reached
-    SealSegment --> QueueOrMerge: apply end padding and min duration
-    QueueOrMerge --> WaitingForSpeech: no pending segment or still merging
-    QueueOrMerge --> EmitSegment: gap exceeds merge threshold
+    CountingSilence --> CountingSilence: too early to split
+    CountingSilence --> SealSegment: silence threshold reached and merge impossible
+    InSpeech --> SealSegment: recording stopped
+    CountingSilence --> SealSegment: recording stopped
+    SealSegment --> WaitingForSpeech: padded segment too short
+    SealSegment --> EmitSegment: padded segment meets minimum duration
     EmitSegment --> WaitingForSpeech
 ```
 
@@ -81,19 +82,23 @@ flowchart TB
     CompleteFrames -->|yes| BuildFrame["Build AudioFrame"]
     CompleteFrames -->|no| KeepRemainder["Keep remainder for next block"]
     BuildFrame --> ProcessFrame["_process_frame"]
-    ProcessFrame --> CurrentFrames["current_frames"]
-    ProcessFrame --> PreSpeech["pre_speech_frames"]
-    ProcessFrame --> PendingGap["pending_gap_frames"]
-    CurrentFrames --> Seal["_seal_current_segment"]
-    Seal --> PendingSegment["_pending_segment"]
-    PendingGap --> PendingSegment
-    PendingSegment --> Emit["_emit_pending_segment"]
-    Emit --> Callback["on_segment(LiveSpeechSegment)"]
+    ProcessFrame --> PreSpeech["Keep recent silence for start padding"]
+    PreSpeech --> CurrentAudio["Open segment"]
+    ProcessFrame --> CurrentAudio
+    CurrentAudio -->|split or stop| Seal["_seal_current_segment"]
+    Seal -->|long enough| Callback["on_segment(LiveSpeechSegment)"]
 ```
 
-The live worker emits a segment only after it is sealed. This prevents Whisper
-from transcribing unstable partial speech and keeps the final transcript closer
-to complete phrases.
+The live worker keeps a segment open until silence reaches the close threshold
+and the next speech frame could no longer merge with it. The offline segmenter
+merges when the gap **after padding** is at most the merge limit. Live VAD
+therefore waits for silence to exceed the sum of end padding, merge gap and
+start padding. Both paths trim padding to exact samples.
+
+With the app defaults, 220 + 120 + 132 = 472 ms. The first 20 ms frame past
+that limit ends at 480 ms. If speech resumes after 460 ms, Whisper gets one
+combined segment. A longer silence lets Whisper start work during recording.
+Stopping flushes available audio immediately, without waiting for more silence.
 
 ## Offline VAD Details
 

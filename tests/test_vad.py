@@ -5,6 +5,7 @@ import pytest
 
 from src.vad import (
     LiveVADSegmentationWorker,
+    VADSettings,
     WebRTCVADSegmenter,
     _SegmentBounds,
     float32_to_pcm16,
@@ -363,6 +364,55 @@ def test_live_worker_flushes_trailing_speech_on_stop():
     assert emitted_segments[0].end_sample == frame_samples * 3
 
 
+@pytest.mark.parametrize(
+    ("settings", "gap_frames", "count"),
+    [
+        (VADSettings(silence_duration_ms=400), 20, 1),
+        (VADSettings(silence_duration_ms=400), 23, 1),
+        (VADSettings(silence_duration_ms=400), 24, 2),
+        (VADSettings(start_padding_ms=140), 24, 1),  # Exactly at the merge limit.
+        (VADSettings(start_padding_ms=127, end_padding_ms=213), 25, 2),
+        (VADSettings(silence_duration_ms=800), 30, 1),
+        # Both phrases are too short alone. Apply the minimum after merging.
+        (VADSettings(min_segment_duration_ms=800), 22, 1),
+    ],
+)
+def test_live_and_offline_agree_on_padded_pause(settings, gap_frames, count):
+    flags = [True] * 25 + [False] * gap_frames + [True] * 25
+    audio = np.linspace(-1, 1, len(flags) * settings.frame_samples, dtype=np.float32)
+    offline = WebRTCVADSegmenter(settings, vad=FakeVad(flags)).segment_audio(audio)
+    live = []
+    worker = LiveVADSegmentationWorker(
+        settings, on_segment=live.append, vad=FakeVad(flags)
+    )
+    worker.start()
+    for block in np.array_split(audio, 7):
+        worker.submit_audio_block(block)
+    worker.stop()
+
+    assert len(live) == len(offline) == count
+    for actual, expected in zip(live, offline, strict=True):
+        assert actual.start_sample == expected.start_sample
+        assert actual.end_sample == expected.end_sample
+        np.testing.assert_array_equal(actual.audio, expected.audio)
+
+
+@pytest.mark.parametrize(("pause_frames", "expected_ms"), [(21, 420), (30, 480)])
+def test_live_emits_at_stop_or_first_unmergeable_frame(pause_frames, expected_ms):
+    flags = [True] * 25 + [False] * pause_frames
+    emitted_at = []
+    worker = LiveVADSegmentationWorker(
+        silence_duration_ms=400,
+        vad=FakeVad(flags),
+        on_segment=lambda segment: emitted_at.append(worker.processed_samples),
+    )
+    worker.start()
+    worker.submit_audio_block(np.ones(len(flags) * 320, dtype=np.float32))
+    worker.stop()
+
+    assert emitted_at == [(500 + expected_ms) * 16]
+
+
 def test_live_worker_merges_segments_across_short_gap_before_emitting():
     frame_samples = 320
     worker = LiveVADSegmentationWorker(
@@ -450,8 +500,6 @@ def test_live_worker_degrades_once_after_segment_callback_failure(capsys):
     )
     assert degraded_messages == [worker.get_last_error()]
     assert worker._running is False
-    assert worker._pending_segment is None
-    assert worker._pending_gap_frames == []
     assert fake_vad._index == processed_frame_count
 
     stdout = capsys.readouterr().out
