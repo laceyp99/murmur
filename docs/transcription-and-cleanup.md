@@ -168,8 +168,10 @@ text. The gate rejects output when it is:
 
 - Empty.
 - Opened with an assistant-style phrase the dictation did not open with, such as
-  "sure", "of course", or "here's the cleaned transcript". Filler and repeated
-  words in the dictation are ignored.
+  "sure", "of course", or "here's the cleaned transcript". The check also
+  covers these phrases immediately after a retained greeting such as "Hi Pat,".
+  Murmur keeps the phrase if you dictated it there. Filler and repeated words
+  in the dictation are ignored.
 - Much longer than the input.
 - Markdown heading shaped.
 - List shaped.

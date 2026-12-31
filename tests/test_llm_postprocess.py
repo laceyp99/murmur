@@ -998,6 +998,10 @@ def test_installed_models_fails_when_the_server_stops_answering():
         ),
         ("SURE I can send the notes tonight", "Sure, I can send the notes tonight."),
         (
+            "hi Pat here's the cleaned transcript send the notes",
+            "Hi Pat, here's the cleaned transcript: Send the notes.",
+        ),
+        (
             "quote sure unquote she said and then she left",
             '"Sure," she said, and then she left.',
         ),
@@ -1056,6 +1060,31 @@ def test_cleanup_rejects_invented_acknowledgements_and_preambles(dictation, outp
 )
 def test_invented_greeting_cannot_hide_assistant_output(output):
     dictation = "send the notes"
+    processor = LLMPostProcessor(ScriptedClient(output), speaker_names=["Pat"])
+
+    result = processor.process(dictation)
+
+    assert result.status == "failed"
+    assert result.text == dictation
+
+
+@pytest.mark.parametrize(
+    ("dictation", "output"),
+    [
+        (
+            "hi Pat send the notes",
+            "Hi Pat, here's the cleaned transcript: Send the notes.",
+        ),
+        ("hi Pat send the notes", "Hi Pat, Sure! I can send the notes."),
+        (
+            "send the notes",
+            "Hi Nora,\n\nHere's the cleaned transcript: Send the notes.",
+        ),
+        ("send the notes", "Hello, Here's the cleaned transcript: Send the notes."),
+        ("send the notes", "Hi Pat - Here's the cleaned transcript: Send the notes."),
+    ],
+)
+def test_preserved_greeting_cannot_hide_assistant_output(dictation, output):
     processor = LLMPostProcessor(ScriptedClient(output), speaker_names=["Pat"])
 
     result = processor.process(dictation)

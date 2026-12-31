@@ -122,12 +122,15 @@ CLEANUP_VERSION = "v5"
 CONTEXT_SIZE = 4096
 CONTEXT_HEADROOM = 0.10
 
-_FLAGGED_OPENING = re.compile(
-    r"here(?:'s| is) the cleaned transcript|(?:cleaned|corrected) transcript:"
-    r"|(?:certainly|sure|of\s+course)\b"
-)
-
 _GREETING = r"(?:hi|hey|hello|dear|good[ \t]+(?:morning|afternoon|evening))"
+# Include a retained greeting in the spoken-word comparison. Only look past
+# a short salutation, so a later acknowledgement in normal prose stays valid.
+_FLAGGED_OPENING = re.compile(
+    rf"(?:{_GREETING}\b(?:[ \t]+[\w'-]+){{0,3}}[ \t]*"
+    r"[,.!:\n\u2013\u2014-]+\s*[\"'\u201c]*)?"
+    r"(?:here(?:'s| is) the cleaned transcript|(?:cleaned|corrected) transcript:"
+    r"|(?:certainly|sure|of\s+course)\b)"
+)
 _BARE_GREETING_LINE = re.compile(
     r"(?:hi|hey|hello|good[ \t]+(?:morning|afternoon|evening))(?:[ \t]+there)?"
     r"[ \t]*[,.!]*[ \t]*\n\s*",

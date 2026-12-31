@@ -11,7 +11,7 @@ Release versions are declared in `pyproject.toml`.
 
 ### Fixed
 
-- An invented greeting could hide an assistant reply during Ollama cleanup. Murmur now checks the text after removing the greeting and keeps the local transcript if the reply fails validation.
+- A greeting could hide an assistant reply during Ollama cleanup. Murmur now checks for added phrases such as "here's the cleaned transcript" even after a greeting you dictated.
 
 ## [0.2.25] - 2026-12-30
 
