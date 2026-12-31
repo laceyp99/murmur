@@ -367,14 +367,15 @@ def test_live_worker_flushes_trailing_speech_on_stop():
 @pytest.mark.parametrize(
     ("settings", "gap_frames", "count"),
     [
-        (VADSettings(silence_duration_ms=400), 20, 1),
-        (VADSettings(silence_duration_ms=400), 23, 1),
-        (VADSettings(silence_duration_ms=400), 24, 2),
-        (VADSettings(start_padding_ms=140), 24, 1),  # Exactly at the merge limit.
+        (VADSettings(silence_duration_ms=400), 19, 1),
+        (VADSettings(silence_duration_ms=400), 20, 2),
+        (VADSettings(merge_gap_ms=120), 23, 1),
+        (VADSettings(start_padding_ms=140), 20, 1),  # 40 ms after padding.
+        (VADSettings(start_padding_ms=139), 20, 2),  # 41 ms after padding.
         (VADSettings(start_padding_ms=127, end_padding_ms=213), 25, 2),
         (VADSettings(silence_duration_ms=800), 30, 1),
         # Both phrases are too short alone. Apply the minimum after merging.
-        (VADSettings(min_segment_duration_ms=800), 22, 1),
+        (VADSettings(min_segment_duration_ms=800), 18, 1),
         (VADSettings(min_segment_duration_ms=900), 30, 0),
     ],
 )
@@ -398,7 +399,7 @@ def test_live_and_offline_agree_on_padded_pause(settings, gap_frames, count):
         np.testing.assert_array_equal(actual.audio, expected.audio)
 
 
-@pytest.mark.parametrize(("pause_frames", "expected_ms"), [(21, 420), (30, 480)])
+@pytest.mark.parametrize(("pause_frames", "expected_ms"), [(19, 380), (30, 400)])
 def test_live_emits_at_stop_or_first_unmergeable_frame(pause_frames, expected_ms):
     flags = [True] * 25 + [False] * pause_frames
     emitted_at = []

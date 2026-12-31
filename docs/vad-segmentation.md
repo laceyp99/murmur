@@ -41,7 +41,7 @@ The VAD timing model starts with `VADSettings`. In normal app runtime,
 | `end_padding_ms` | 220 | `vad_padding_ms` = 220 | Audio kept after detected speech ends, shown in Settings as **Extra audio around speech**. |
 | `silence_duration_ms` | 320 | `vad_silence_duration_ms` = 400 | Silence needed before closing a segment, shown in Settings as **Pause between phrases**. |
 | `min_segment_duration_ms` | 220 | 220 | Shorter segments are discarded. |
-| `merge_gap_ms` | 120 | 120 | Small gaps between padded segments are merged. |
+| `merge_gap_ms` | 40 | 40 | Merge phrases when the gap remaining after padding is at most this long. |
 
 **Extra audio around speech** controls how much audio Murmur keeps on both
 sides of each phrase. It keeps a little more at the end than at the start.

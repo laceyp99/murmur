@@ -11,7 +11,7 @@ Release versions are declared in `pyproject.toml`.
 
 ### Fixed
 
-- Live dictation now keeps phrases together across short pauses that offline transcription would treat as part of the same segment. Stopping still sends the remaining audio for transcription immediately.
+- Live and offline dictation now split phrases consistently around short pauses. With default settings, Whisper can start transcribing during the same pauses as before. Stopping still sends the remaining audio immediately.
 
 ## [0.2.27] - 2026-12-31
 
