@@ -10,6 +10,7 @@ import wave
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import BinaryIO
 
 import numpy as np
 
@@ -100,18 +101,19 @@ class DataLogger:
 
             cleanup_version = CLEANUP_VERSION if cleanup_status != "off" else None
 
+            created_wav = None
             try:
                 self.audio_dir.mkdir(parents=True, exist_ok=True)
 
-                # Generate timestamp-based filename
                 timestamp = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S_%f")
                 audio_filename = f"{timestamp}.wav"
                 audio_path = self.audio_dir / audio_filename
 
-                # Save audio as WAV
-                self._save_wav(audio_path, audio_data)
+                # Only roll back a file created by this call, even on a name collision.
+                with audio_path.open("xb") as output:
+                    created_wav = audio_path
+                    self._save_wav(output, audio_data)
 
-                # Create log entry
                 log_entry = TranscriptionLog(
                     session_id=session_id,
                     audio_file=audio_filename,
@@ -122,23 +124,30 @@ class DataLogger:
                     cleanup_version=cleanup_version,
                 )
 
-                # Append to JSONL file
                 with self.metadata_file.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(asdict(log_entry), ensure_ascii=False) + "\n")
 
-                diagnostics.debug("Training data saved.")
-                return log_entry
-
             except Exception as e:
+                if created_wav is not None:
+                    try:
+                        created_wav.unlink(missing_ok=True)
+                    except OSError as cleanup_error:
+                        diagnostics.warning(
+                            "Could not remove incomplete training audio.",
+                            exception=cleanup_error,
+                        )
                 diagnostics.warning("Failed to save training data.", exception=e)
                 return None
 
-    def _save_wav(self, path: Path, audio_data: AudioData) -> None:
+            diagnostics.debug("Training data saved.")
+            return log_entry
+
+    def _save_wav(self, output: BinaryIO, audio_data: AudioData) -> None:
         """Save audio data as a WAV file."""
         # Convert float32 [-1, 1] to int16
         audio_int16 = (audio_data.audio * 32767).astype(np.int16)
 
-        with wave.open(str(path), "wb") as wav_file:
+        with wave.open(output, "wb") as wav_file:
             wav_file.setnchannels(1)  # Mono
             wav_file.setsampwidth(2)  # 16-bit
             wav_file.setframerate(audio_data.sample_rate)
@@ -205,30 +214,6 @@ class DataLogger:
             file_count=file_count,
             total_bytes=total_bytes,
         )
-
-    def get_entry_count(self) -> int:
-        """Get the number of logged entries."""
-        if not self.metadata_file.exists():
-            return 0
-
-        with self.metadata_file.open(encoding="utf-8") as f:
-            return sum(1 for _ in f)
-
-    def get_total_duration(self) -> float:
-        """Get total duration of logged audio in seconds."""
-        if not self.metadata_file.exists():
-            return 0.0
-
-        total = 0.0
-        with self.metadata_file.open(encoding="utf-8") as f:
-            for line in f:
-                try:
-                    entry = json.loads(line)
-                    total += entry.get("duration", 0.0)
-                except json.JSONDecodeError:
-                    continue
-
-        return total
 
 
 # Global logger instance

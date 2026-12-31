@@ -307,15 +307,11 @@ class MurmurApp:
         device = self.transcriber.get_device_info()["device"]
         if device in ("cpu", "cuda"):
             diagnostics.info("Transcription device", device=device)
-        diagnostics.info("Training data logging", enabled=self.logger.is_enabled())
-        if self.logger.is_enabled():
+        logging_enabled = self.logger.is_enabled()
+        diagnostics.info("Training data logging", enabled=logging_enabled)
+        if logging_enabled:
             diagnostics.info(
                 "Privacy notice: raw WAV audio and transcription text will be stored locally until you delete them from Settings."
-            )
-            diagnostics.info(
-                "Logged entries",
-                count=self.logger.get_entry_count(),
-                duration_s=self.logger.get_total_duration(),
             )
         diagnostics.info("==================================================")
 
