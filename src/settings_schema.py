@@ -20,6 +20,8 @@ TAB_ORDER = (
 ControlType = Literal["bool", "number", "select", "text", "microphone"]
 ValueType = Literal["bool", "int", "str", "optional_str", "microphone"]
 
+DEVICE_NAMES = {"cuda": "NVIDIA GPU", "cpu": "CPU"}
+
 
 @dataclass(frozen=True)
 class SettingMetadata:
@@ -266,7 +268,7 @@ SETTINGS: tuple[SettingMetadata, ...] = (
     ),
     SettingMetadata(
         key="diagnostic_debug",
-        label="Include debug details",
+        label="Detailed diagnostic logging",
         tab="Data Privacy",
         control="bool",
         value_type="bool",

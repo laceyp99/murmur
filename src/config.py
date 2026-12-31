@@ -127,7 +127,9 @@ def _setting_label(key: str) -> str:
 
 
 def _format_setting_value(key: str, value: Any) -> str:
-    """Format a valid setting value the way a person would read it."""
+    """Format a valid setting value the way Settings shows it."""
+    from .settings_schema import DEVICE_NAMES, SETTINGS_BY_KEY, format_number
+
     if type(value) is bool:
         return "on" if value else "off"
     if value is None:
@@ -136,10 +138,13 @@ def _format_setting_value(key: str, value: Any) -> str:
         return ", ".join(value) or "none"
     if key == "sample_rate":
         return f"{value:,} Hz"
-    if key.endswith("_ms"):
-        return f"{value} ms"
-    if key in {"max_recording_duration", "ollama_timeout_seconds"}:
-        return f"{value} seconds"
+    if key == "device":
+        return DEVICE_NAMES.get(value, value)
+    setting = SETTINGS_BY_KEY.get(key)
+    if setting and setting.level_names:
+        return setting.level_names[value - int(setting.min_value or 0)]
+    if setting and setting.control == "number":
+        return f"{format_number(value, setting)} {setting.unit}"
     return str(value)
 
 

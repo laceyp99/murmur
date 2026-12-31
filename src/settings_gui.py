@@ -47,6 +47,7 @@ from .microphone_test import (
 )
 from .recording_overlay import RecordingOverlay
 from .settings_schema import (
+    DEVICE_NAMES,
     SETTINGS_BY_KEY,
     TAB_ORDER,
     NumericSettingError,
@@ -322,7 +323,6 @@ _DIAGNOSTICS_PAUSED_DETAILED = (
     "Paused, last set to Detailed. "
     "Logs never include audio, dictated text or vocabulary."
 )
-_DEVICE_NAMES = {"cuda": "NVIDIA GPU", "cpu": "CPU"}
 _INVALID_BORDER = ("#C62828", "#EF5350")
 # Startup notice banner colors as (light, dark) pairs.
 _NOTICE_FILL = ("#FFF4D6", "#3A2C13")
@@ -1579,14 +1579,14 @@ class SettingsWindow:
             self.setting_vars["device"] = self.device_var
         label = SETTINGS_BY_KEY["device"].label
         if not cuda_build:
-            self._add_select_row(parent, row, label, None, [_DEVICE_NAMES["cpu"]])
+            self._add_select_row(parent, row, label, None, [DEVICE_NAMES["cpu"]])
             return
 
         # The menu shows friendly names while device_var keeps the config value.
         name_var = tk.StringVar(
-            master=self.root, value=_DEVICE_NAMES[self.device_var.get()]
+            master=self.root, value=DEVICE_NAMES[self.device_var.get()]
         )
-        devices = {name: device for device, name in _DEVICE_NAMES.items()}
+        devices = {name: device for device, name in DEVICE_NAMES.items()}
         self._add_select_row(
             parent,
             row,
@@ -1596,7 +1596,7 @@ class SettingsWindow:
             command=lambda name: self.device_var.set(devices[name]),
         )
         self.device_var.trace_add(
-            "write", lambda *_args: name_var.set(_DEVICE_NAMES[self.device_var.get()])
+            "write", lambda *_args: name_var.set(DEVICE_NAMES[self.device_var.get()])
         )
 
     def _add_select_row(
