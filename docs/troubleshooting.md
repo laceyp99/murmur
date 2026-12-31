@@ -51,8 +51,13 @@ local copy even after you discard the retry.
 murmur transcribes completed speech segments during recording, but it still
 performs a final flush, transcript cleanup, and optional Ollama request after
 the stop hotkey. The remaining delay is usually the last queued segment and
-those finalization steps. Lower `vad_silence_duration_ms` carefully if segments
-are taking too long to close.
+those finalization steps. Pressing stop sends the remaining audio for
+transcription immediately, without waiting for more silence.
+
+In **Settings > Speech Detection**, **Pause between phrases** sets a minimum.
+If lowering it makes no difference, Murmur may still need more silence to
+keep the extra audio around each phrase. Reducing **Extra audio around
+speech** can shorten that wait, but may clip the starts or ends of words.
 
 ### Ollama warmup or cleanup failed
 

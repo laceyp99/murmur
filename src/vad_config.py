@@ -19,7 +19,7 @@ class VADSettings:
     end_padding_ms: int = 220
     silence_duration_ms: int = 320
     min_segment_duration_ms: int = 220
-    merge_gap_ms: int = 120
+    merge_gap_ms: int = 40
 
     def __post_init__(self) -> None:
         if self.sample_rate <= 0:

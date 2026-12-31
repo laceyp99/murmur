@@ -41,13 +41,10 @@ The VAD timing model starts with `VADSettings`. In normal app runtime,
 | `end_padding_ms` | 220 | `vad_padding_ms` = 220 | Audio kept after detected speech ends, shown in Settings as **Extra audio around speech**. |
 | `silence_duration_ms` | 320 | `vad_silence_duration_ms` = 400 | Silence needed before closing a segment, shown in Settings as **Pause between phrases**. |
 | `min_segment_duration_ms` | 220 | 220 | Shorter segments are discarded. |
-| `merge_gap_ms` | 120 | 120 | Small gaps between padded segments are merged. |
+| `merge_gap_ms` | 40 | 40 | Merge phrases when the gap remaining after padding is at most this long. |
 
-`start_padding_ms` is derived from the user-facing `vad_padding_ms` setting in
-the app config. The configured value becomes end padding, and start padding is
-roughly 60 percent of that value. The current app defaults therefore produce
-132 ms of start padding, 220 ms of end padding, a 400 ms silence close window,
-and a 20 ms WebRTC frame size.
+**Extra audio around speech** controls how much audio Murmur keeps on both
+sides of each phrase. It keeps a little more at the end than at the start.
 
 ## Segment State Machine
 
@@ -59,11 +56,12 @@ stateDiagram-v2
     InSpeech --> InSpeech: speech frame
     InSpeech --> CountingSilence: silence frame
     CountingSilence --> InSpeech: speech frame resets silence run
-    CountingSilence --> CountingSilence: silence below close threshold
-    CountingSilence --> SealSegment: silence threshold reached
-    SealSegment --> QueueOrMerge: apply end padding and min duration
-    QueueOrMerge --> WaitingForSpeech: no pending segment or still merging
-    QueueOrMerge --> EmitSegment: gap exceeds merge threshold
+    CountingSilence --> CountingSilence: too early to split
+    CountingSilence --> SealSegment: silence threshold reached and merge impossible
+    InSpeech --> SealSegment: recording stopped
+    CountingSilence --> SealSegment: recording stopped
+    SealSegment --> WaitingForSpeech: padded segment too short
+    SealSegment --> EmitSegment: padded segment meets minimum duration
     EmitSegment --> WaitingForSpeech
 ```
 
@@ -81,19 +79,20 @@ flowchart TB
     CompleteFrames -->|yes| BuildFrame["Build AudioFrame"]
     CompleteFrames -->|no| KeepRemainder["Keep remainder for next block"]
     BuildFrame --> ProcessFrame["_process_frame"]
-    ProcessFrame --> CurrentFrames["current_frames"]
-    ProcessFrame --> PreSpeech["pre_speech_frames"]
-    ProcessFrame --> PendingGap["pending_gap_frames"]
-    CurrentFrames --> Seal["_seal_current_segment"]
-    Seal --> PendingSegment["_pending_segment"]
-    PendingGap --> PendingSegment
-    PendingSegment --> Emit["_emit_pending_segment"]
-    Emit --> Callback["on_segment(LiveSpeechSegment)"]
+    ProcessFrame --> PreSpeech["Keep recent silence for start padding"]
+    PreSpeech --> CurrentAudio["Open segment"]
+    ProcessFrame --> CurrentAudio
+    CurrentAudio -->|split or stop| Seal["_seal_current_segment"]
+    Seal -->|long enough| Callback["on_segment(LiveSpeechSegment)"]
 ```
 
-The live worker emits a segment only after it is sealed. This prevents Whisper
-from transcribing unstable partial speech and keeps the final transcript closer
-to complete phrases.
+Live and offline detection both account for the extra audio around each
+phrase when deciding where to split. A brief pause can keep two phrases
+together. A longer pause lets Whisper start transcribing the completed
+phrase while you continue recording.
+
+When you stop, Murmur sends the remaining audio to Whisper immediately.
+It does not wait for more silence.
 
 ## Offline VAD Details
 

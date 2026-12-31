@@ -14,7 +14,7 @@ from .vad_segmenter import _create_vad
 from .vad_types import AudioFrame, LiveSpeechSegment
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
 
 class LiveVADSegmentationWorker:
@@ -43,11 +43,15 @@ class LiveVADSegmentationWorker:
         self.sample_rate = self.settings.sample_rate
         self.frame_duration_ms = self.settings.frame_duration_ms
         self.frame_samples = self.settings.frame_samples
-        self.start_padding_frames = self.settings.start_padding_frames
-        self.end_padding_frames = self.settings.end_padding_frames
-        self.silence_close_frames = self.settings.silence_close_frames
-        self.merge_gap_samples = self.settings.merge_gap_samples
-        self.min_segment_samples = self.settings.min_segment_samples
+        # Offline merges when the gap *after* both pads is <= the merge limit.
+        # Keep one open segment until the next speech frame cannot join it.
+        self._split_silence_samples = max(
+            self.settings.silence_samples,
+            self.settings.end_padding_samples
+            + self.settings.merge_gap_samples
+            + self.settings.start_padding_samples
+            + 1,
+        )
         self.on_segment = on_segment
         self.queue_timeout_seconds = queue_timeout_seconds
         self.on_worker_degraded = on_worker_degraded
@@ -63,13 +67,11 @@ class LiveVADSegmentationWorker:
         self._processed_samples = 0
         self._pending_block = np.array([], dtype=np.float32)
         self._pre_speech_frames: deque[AudioFrame] = deque(
-            maxlen=self.start_padding_frames
+            maxlen=self.settings.start_padding_frames
         )
-        self._current_frames: list[AudioFrame] = []
-        self._pending_segment: LiveSpeechSegment | None = None
-        self._pending_gap_frames: list[AudioFrame] = []
-        self._last_speech_index: int | None = None
-        self._silence_run_frames = 0
+        self._current_audio: list[np.ndarray] = []
+        self._segment_start = 0
+        self._last_speech_end = 0
 
     def start(self) -> None:
         """Start the background segmentation worker."""
@@ -170,10 +172,8 @@ class LiveVADSegmentationWorker:
             self._pending_block = np.array([], dtype=np.float32)
             self._process_frame(frame)
 
-        if self._current_frames and self._last_speech_index is not None:
+        if self._current_audio:
             self._seal_current_segment()
-
-        self._emit_pending_segment()
 
     def _process_block(self, audio_block: np.ndarray) -> None:
         if audio_block.size == 0:
@@ -208,132 +208,51 @@ class LiveVADSegmentationWorker:
     def _process_frame(self, frame: AudioFrame) -> None:
         is_speech = self._vad.is_speech(frame.pcm16, self.sample_rate)
 
-        if not self._current_frames:
-            if not is_speech:
-                self._track_pending_gap_frame(frame)
-                if self.start_padding_frames > 0:
-                    self._pre_speech_frames.append(frame)
+        if is_speech:
+            if not self._current_audio:
+                self._segment_start = max(
+                    0, frame.start_sample - self.settings.start_padding_samples
+                )
+                for leading in self._pre_speech_frames:
+                    offset = max(0, self._segment_start - leading.start_sample)
+                    self._current_audio.append(leading.audio[offset:])
+            self._pre_speech_frames.clear()
+            self._last_speech_end = frame.end_sample
+        else:
+            self._pre_speech_frames.append(frame)
+            if not self._current_audio:
                 return
 
-            leading_frames = list(self._pre_speech_frames)
-            self._current_frames = [*leading_frames, frame]
-            self._last_speech_index = len(self._current_frames) - 1
-            self._silence_run_frames = 0
-            self._pre_speech_frames.clear()
-            return
-
-        self._current_frames.append(frame)
-        if is_speech:
-            self._last_speech_index = len(self._current_frames) - 1
-            self._silence_run_frames = 0
-            return
-
-        self._silence_run_frames += 1
-        if self._silence_run_frames >= self.silence_close_frames:
+        self._current_audio.append(frame.audio)
+        if frame.end_sample - self._last_speech_end >= self._split_silence_samples:
             self._seal_current_segment()
 
     def _seal_current_segment(self) -> None:
-        if not self._current_frames or self._last_speech_index is None:
-            self._reset_current_segment([])
-            return
-
-        keep_frame_count = min(
-            len(self._current_frames),
-            self._last_speech_index + 1 + self.end_padding_frames,
+        end = min(
+            self._processed_samples,
+            self._last_speech_end + self.settings.end_padding_samples,
         )
-        frames_to_emit = self._current_frames[:keep_frame_count]
-        overflow_frames = self._current_frames[keep_frame_count:]
-
-        start_sample = frames_to_emit[0].start_sample
-        end_sample = frames_to_emit[-1].end_sample
-        segment_audio = np.concatenate([frame.audio for frame in frames_to_emit])
-
-        if end_sample - start_sample >= self.min_segment_samples:
-            segment = LiveSpeechSegment(
-                segment_id=self._next_segment_id,
-                start_sample=start_sample,
-                end_sample=end_sample,
-                sample_rate=self.sample_rate,
-                audio=segment_audio,
-            )
-            self._next_segment_id += 1
-            self._queue_segment_for_emit(segment)
-
-        self._reset_current_segment(overflow_frames)
-
-    def _queue_segment_for_emit(self, segment: LiveSpeechSegment) -> None:
-        if self._pending_segment is None:
-            self._pending_segment = segment
+        length = end - self._segment_start
+        audio = self._current_audio
+        self._current_audio = []
+        if length < self.settings.min_segment_samples or self._cancelled.is_set():
             return
 
-        gap_samples = segment.start_sample - self._pending_segment.end_sample
-        if gap_samples <= self.merge_gap_samples:
-            bridge_audio = self._get_pending_gap_audio(gap_samples)
-            self._pending_segment = LiveSpeechSegment(
-                segment_id=self._pending_segment.segment_id,
-                start_sample=self._pending_segment.start_sample,
-                end_sample=max(self._pending_segment.end_sample, segment.end_sample),
-                sample_rate=self.sample_rate,
-                audio=np.concatenate(
-                    (self._pending_segment.audio, bridge_audio, segment.audio)
-                ),
-            )
-            self._pending_gap_frames = []
-            return
-
-        self._emit_pending_segment()
-        self._pending_segment = segment
-
-    def _emit_pending_segment(self) -> None:
-        if self._cancelled.is_set():
-            return
-        if self._pending_segment is None:
-            return
-
-        if self.on_segment is not None:
+        segment = LiveSpeechSegment(
+            segment_id=self._next_segment_id,
+            start_sample=self._segment_start,
+            end_sample=end,
+            sample_rate=self.sample_rate,
+            audio=np.concatenate(audio)[:length],
+        )
+        self._next_segment_id += 1
+        if self.on_segment is not None and not self._cancelled.is_set():
             try:
-                self.on_segment(self._pending_segment)
+                self.on_segment(segment)
             except Exception as exc:
                 self._disable_after_degradation(
                     "Live VAD segment callback failed. Live segmentation disabled.", exc
                 )
-                return
-
-        self._pending_segment = None
-        self._pending_gap_frames = []
-
-    def _track_pending_gap_frame(self, frame: AudioFrame) -> None:
-        if self._pending_segment is None:
-            return
-
-        self._pending_gap_frames.append(frame)
-        gap_samples = frame.end_sample - self._pending_segment.end_sample
-        if gap_samples > self.merge_gap_samples:
-            self._emit_pending_segment()
-
-    def _get_pending_gap_audio(self, gap_samples: int) -> np.ndarray:
-        if gap_samples <= 0 or not self._pending_gap_frames:
-            return np.array([], dtype=np.float32)
-
-        collected_audio = np.concatenate(
-            [frame.audio for frame in self._pending_gap_frames]
-        )
-        return collected_audio[:gap_samples].copy()
-
-    def _reset_current_segment(self, overflow_frames: Sequence[AudioFrame]) -> None:
-        self._current_frames = []
-        self._last_speech_index = None
-        self._silence_run_frames = 0
-
-        for frame in overflow_frames:
-            self._track_pending_gap_frame(frame)
-
-        self._pre_speech_frames.clear()
-        if self.start_padding_frames <= 0:
-            return
-
-        for frame in overflow_frames[-self.start_padding_frames :]:
-            self._pre_speech_frames.append(frame)
 
     def _disable_after_degradation(
         self, message: LiteralString, exc: Exception
@@ -372,11 +291,7 @@ class LiveVADSegmentationWorker:
     def _clear_pending_audio_state(self) -> None:
         self._pending_block = np.array([], dtype=np.float32)
         self._pre_speech_frames.clear()
-        self._current_frames = []
-        self._pending_segment = None
-        self._pending_gap_frames = []
-        self._last_speech_index = None
-        self._silence_run_frames = 0
+        self._current_audio.clear()
 
     def _discard_queued_audio_blocks(self) -> None:
         while True:

@@ -138,7 +138,7 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         max_value=800,
         step=10,
         unit="ms",
-        help_text="Raise this if the starts or ends of words get cut off.",
+        help_text="Increase this to protect word edges. More audio can delay live transcription.",
         restart_required=True,
     ),
     SettingMetadata(
@@ -154,7 +154,7 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         unit="sec",
         unit_size=1000,
         bound_labels=("100 ms", "1.5 sec"),
-        help_text="Silence this long ends a phrase. This does not stop the recording.",
+        help_text="Minimum pause before splitting a phrase. Extra audio can extend the wait.",
         restart_required=True,
     ),
     SettingMetadata(
