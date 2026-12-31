@@ -516,7 +516,7 @@ def test_cleanup_prompt_changes_require_cleanup_version_bump():
     prompt_hash = hashlib.sha256(
         json.dumps([DEFAULT_SYSTEM_PROMPT, FEW_SHOT_MESSAGES]).encode("utf-8")
     ).hexdigest()[:12]
-    assert (CLEANUP_VERSION, prompt_hash) == ("v4", "55fb6dbb4465")
+    assert (CLEANUP_VERSION, prompt_hash) == ("v5", "55fb6dbb4465")
 
 
 def test_llm_post_processor_renders_vocab_under_header_in_system_message():
@@ -998,6 +998,10 @@ def test_installed_models_fails_when_the_server_stops_answering():
         ),
         ("SURE I can send the notes tonight", "Sure, I can send the notes tonight."),
         (
+            "hi Pat here's the cleaned transcript send the notes",
+            "Hi Pat, here's the cleaned transcript: Send the notes.",
+        ),
+        (
             "quote sure unquote she said and then she left",
             '"Sure," she said, and then she left.',
         ),
@@ -1044,6 +1048,93 @@ def test_cleanup_rejects_invented_acknowledgements_and_preambles(dictation, outp
 
     assert result.status == "failed"
     assert result.text == dictation
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "Hi Pat, Sure! I can send the notes.",
+        "Hello,\n\nHere's the cleaned transcript: Send the notes.",
+        "Hi Pat, Assistant: Send the notes.",
+    ],
+)
+def test_invented_greeting_cannot_hide_assistant_output(output):
+    dictation = "send the notes"
+    processor = LLMPostProcessor(ScriptedClient(output), speaker_names=["Pat"])
+
+    result = processor.process(dictation)
+
+    assert result.status == "failed"
+    assert result.text == dictation
+
+
+@pytest.mark.parametrize(
+    ("dictation", "output"),
+    [
+        (
+            "hi Pat send the notes",
+            "Hi Pat, here's the cleaned transcript: Send the notes.",
+        ),
+        ("hi Pat send the notes", "Hi Pat, Sure! I can send the notes."),
+        ("hi Pat make sure you send the notes", "Hi Pat, Sure! Send the notes."),
+        ("hi Pat send the notes", "Hi Pat, Assistant: Send the notes."),
+        (
+            "hi Pat send the notes",
+            "Hi, Pat, here's the cleaned transcript: Send the notes.",
+        ),
+        (
+            "good morning Pat send the notes",
+            "Good morning, Pat! Here's the cleaned transcript: Send the notes.",
+        ),
+        (
+            "send the notes",
+            "Hi Nora,\n\nHere's the cleaned transcript: Send the notes.",
+        ),
+        ("send the notes", "Hello, Here's the cleaned transcript: Send the notes."),
+        ("send the notes", "Hi Pat - Here's the cleaned transcript: Send the notes."),
+    ],
+)
+def test_preserved_greeting_cannot_hide_assistant_output(dictation, output):
+    processor = LLMPostProcessor(ScriptedClient(output), speaker_names=["Pat"])
+
+    result = processor.process(dictation)
+
+    assert result.status == "failed"
+    assert result.text == dictation
+
+
+@pytest.mark.parametrize(
+    ("dictation", "output"),
+    [
+        ("hi Pat sure I can send the notes", "Hi Pat, sure, I can send the notes."),
+        ("high Pat sure I can", "Hi Pat,\n\nSure, I can."),
+        ("hi Jon sure I can", "Hi John, Sure, I can."),
+        ("hey yeah sure I can", "Hey yeah, sure, I can."),
+        ("hi Pat hi Pat sure I can", "Hi Pat, Sure, I can."),
+        (
+            "hey I am late of course the train broke down",
+            "Hey I'm late. Of course the train broke down.",
+        ),
+    ],
+)
+def test_cleanup_keeps_dictated_greeting_and_acknowledgement(dictation, output):
+    processor = LLMPostProcessor(ScriptedClient(output), speaker_names=["Pat"])
+
+    result = processor.process(dictation)
+
+    assert result.status == "success"
+    assert result.text == output
+
+
+def test_cleanup_keeps_spoken_acknowledgement_after_removing_invented_name():
+    processor = LLMPostProcessor(
+        ScriptedClient("Hi Pat, Sure, I can."), speaker_names=["Pat"]
+    )
+
+    result = processor.process("hi sure I can")
+
+    assert result.status == "success"
+    assert result.text == "Sure, I can."
 
 
 @pytest.mark.parametrize(

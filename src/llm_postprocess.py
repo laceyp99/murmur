@@ -117,17 +117,19 @@ FEW_SHOT_MESSAGES = [
 # and traced back to the code that produced them. Bump it whenever cleanup
 # behavior changes: prompt, few-shot examples, output normalization, or the
 # acceptance gate. A test pins a hash of the prompt and examples to this label.
-CLEANUP_VERSION = "v4"
+CLEANUP_VERSION = "v5"
 
 CONTEXT_SIZE = 4096
 CONTEXT_HEADROOM = 0.10
 
-_FLAGGED_OPENING = re.compile(
-    r"here(?:'s| is) the cleaned transcript|(?:cleaned|corrected) transcript:"
-    r"|(?:certainly|sure|of\s+course)\b"
-)
-
 _GREETING = r"(?:hi|hey|hello|dear|good[ \t]+(?:morning|afternoon|evening))"
+_ROLE_LABEL = r"(?:user|assistant|system|transcript):"
+_FLAGGED_OPENING = re.compile(
+    rf"(?P<greeting>{_GREETING}\b,?(?:[ \t]+[\w'-]+){{0,3}}[ \t]*"
+    r"[,.!:\n\u2013\u2014-]+\s*[\"'\u201c]*)?"
+    rf"(?P<phrase>{_ROLE_LABEL}|here(?:'s| is) the cleaned transcript|(?:cleaned|corrected) transcript:"
+    r"|(?:certainly|sure|of\s+course)\b)"
+)
 _BARE_GREETING_LINE = re.compile(
     r"(?:hi|hey|hello|good[ \t]+(?:morning|afternoon|evening))(?:[ \t]+there)?"
     r"[ \t]*[,.!]*[ \t]*\n\s*",
@@ -161,6 +163,13 @@ _FILLER_WORDS = frozenset(
 
 def _words(text: str) -> list[str]:
     return re.findall(r"[\w']+", text.casefold())
+
+
+def _opening_words(text: str) -> list[str]:
+    # Count "I'm" and "I am" alike. Ignore filler, spoken quote marks and stutters.
+    words = _words(text.replace("\u2019", "'").casefold().replace("i'm", "i am"))
+    spoken = (w for w in words if w != "quote" and w not in _FILLER_WORDS)
+    return [word for word, _ in groupby(spoken)]
 
 
 def _dictation_opens_with_greeting(
@@ -551,16 +560,13 @@ class LLMPostProcessor:
             return CleanupResult(cleaned_input, "failed")
 
         elapsed = time.time() - start_time
-        normalized_result = self._normalize_output(result)
-        if self._is_acceptable_output(normalized_result, cleaned_input):
+        candidate = strip_invented_greeting(
+            cleaned_input, self._normalize_output(result), self.speaker_names
+        )
+        if self._is_acceptable_output(candidate, cleaned_input):
             observe("success", "cleanup_applied", "success")
             diagnostics.info("LLM post-processing completed.", elapsed_s=elapsed)
-            return CleanupResult(
-                strip_invented_greeting(
-                    cleaned_input, normalized_result, self.speaker_names
-                ),
-                "success",
-            )
+            return CleanupResult(candidate, "success")
 
         observe("failed", "cleanup_output_rejected", "error")
         diagnostics.warning(
@@ -602,14 +608,19 @@ class LLMPostProcessor:
         # Compare without curly apostrophes or an opening quote mark.
         lowered_output = output_text.casefold().replace("\u2019", "'")
         lowered_output = lowered_output.lstrip("\"'\u201c")
-        opening = _FLAGGED_OPENING.match(lowered_output)
-        if opening:
-            # A dictated "quote" becomes a quote mark, so it is skipped like filler.
-            ignored_words = _FILLER_WORDS | {"quote"}
-            spoken = [word for word in _words(input_text) if word not in ignored_words]
-            # Cleanup removes stutters, so "of of course" still counts as spoken.
-            spoken = [word for word, _ in groupby(spoken)]
-            opening_words = _words(opening.group())
+        if opening := _FLAGGED_OPENING.match(lowered_output):
+            phrase = opening["phrase"]
+            if re.fullmatch(_ROLE_LABEL, phrase):
+                return False
+            spoken = _opening_words(input_text)
+            if _dictation_opens_with_greeting(input_text):
+                # Allow spelling corrections, but compare at the greeting boundary.
+                # Searching ahead for "sure" would also match "make sure".
+                offset = len(_opening_words(opening["greeting"] or "")) or 1
+                if spoken[:offset] == spoken[offset : 2 * offset]:
+                    offset *= 2
+                spoken = spoken[offset:]
+            opening_words = _words(phrase)
             if spoken[: len(opening_words)] != opening_words:
                 return False
 
@@ -622,9 +633,7 @@ class LLMPostProcessor:
         if len(re.findall(r"(?m)^\s*(?:[-*]|\d+\.)\s+", output_text)) >= 1:
             return False
 
-        return not re.search(
-            r"(?im)^\s*(user|assistant|system|transcript):", output_text
-        )
+        return not re.search(rf"(?im)^\s*{_ROLE_LABEL}", output_text)
 
     def build_messages(self, text: str) -> list[dict[str, str]]:
         """Build few-shot chat history for the final transcript cleanup pass."""

@@ -142,9 +142,9 @@ flowchart TB
     Content -->|yes| Normalize["Normalize model output"]
     Content -->|no| ReturnLocal
     Completion -->|no| ReturnLocal
-    Normalize --> Gate{"Acceptable output?"}
-    Gate -->|yes| Greeting["Strip invented greeting"]
-    Greeting --> ReturnLLM["Return LLM cleaned text"]
+    Normalize --> Greeting["Strip invented greeting"]
+    Greeting --> Gate{"Acceptable output?"}
+    Gate -->|yes| ReturnLLM["Return LLM cleaned text"]
     Gate -->|no| ReturnLocal
     Ollama -->|exception| ReturnLocal
     Ollama -->|connection failed| Remember["Remember for 30s"] --> ReturnLocal
@@ -168,12 +168,16 @@ text. The gate rejects output when it is:
 
 - Empty.
 - Opened with an assistant-style phrase the dictation did not open with, such as
-  "sure", "of course", or "here's the cleaned transcript". Filler and repeated
+  "sure", "of course", or "here's the cleaned transcript". The check also
+  covers these phrases immediately after a retained greeting such as "Hi Pat,".
+  Murmur compares the phrase at the same position in the dictation, allowing
+  spelling corrections such as "High Pat" to "Hi Pat". Filler and repeated
   words in the dictation are ignored.
 - Much longer than the input.
 - Markdown heading shaped.
 - List shaped.
-- Chat transcript shaped with labels such as `user:` or `assistant:`.
+- Chat transcript shaped with labels such as `user:` or `assistant:`, including
+  a label immediately after a greeting.
 
 This is intentionally conservative. The LLM pass should improve punctuation,
 capitalization, spacing, and obvious recognition mistakes, but it should not
@@ -185,10 +189,11 @@ so `"Yes," she said, and then, "No."` keeps all four.
 
 ## Invented Greeting Guard
 
-Accepted output passes through `strip_invented_greeting`, which removes invented
-opening greetings to a name in `speaker_names` or bare greeting lines such as
-`Hi,`. Dictated greetings and greetings to other people are kept; stripping
-never leaves an empty result.
+Before validation, `strip_invented_greeting` removes invented greetings to a
+name in `speaker_names` or bare greeting lines such as `Hi,`. This lets the
+gate catch assistant replies that start with a greeting, such as “Hi Pat,
+here's the cleaned transcript.” Murmur keeps dictated greetings and greetings
+to other people. It also keeps the greeting if removing it would leave no text.
 
 The dictation check skips filler such as `um` or `like` and accepts misheard
 greetings such as `High Pat`. A known miss is `High priority...`, which can

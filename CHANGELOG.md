@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.26] - 2026-12-30
+
+### Fixed
+
+- A greeting could hide an assistant reply during Ollama cleanup. Murmur now checks for added phrases such as "here's the cleaned transcript" even after a greeting you dictated.
+
 ## [0.2.25] - 2026-12-30
 
 ### Fixed
