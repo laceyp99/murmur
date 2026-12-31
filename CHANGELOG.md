@@ -7,6 +7,16 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.27] - 2026-12-31
+
+### Changed
+
+- Settings names controls by what they do. The VAD tab is now Speech Detection, and its background noise setting uses Minimal, Low, Medium and High instead of 0 to 3. Speech padding, silence to stop, device and maximum recording duration also have clearer names. Saved settings carry over.
+- Language is now a searchable list instead of a text field.
+- Diagnostic logging is one Paused, Basic or Detailed choice. Pausing remembers the Detailed preference.
+- Sliders show units beside their values. Pause between phrases is shown in seconds and the recording limit in minutes.
+- The startup repair notice shows values the way Settings does, with units for saved numbers.
+
 ## [0.2.26] - 2026-12-30
 
 ### Fixed

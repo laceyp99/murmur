@@ -59,6 +59,7 @@ The pipeline is coordinated primarily through these modules:
 - [`src/tray.py`](https://github.com/laceyp99/murmur/blob/main/src/tray.py): tray menu and application shutdown entry point.
 - [`src/settings_gui.py`](https://github.com/laceyp99/murmur/blob/main/src/settings_gui.py): settings UI and persistence
   actions.
+- [`src/language_picker.py`](https://github.com/laceyp99/murmur/blob/main/src/language_picker.py): searchable language field.
 - [`src/vad_live.py`](https://github.com/laceyp99/murmur/blob/main/src/vad_live.py): live VAD worker.
 - [`src/vad_segmenter.py`](https://github.com/laceyp99/murmur/blob/main/src/vad_segmenter.py): offline VAD segmentation.
 - [`src/transcription_live.py`](https://github.com/laceyp99/murmur/blob/main/src/transcription_live.py): serial live

@@ -127,7 +127,9 @@ def _setting_label(key: str) -> str:
 
 
 def _format_setting_value(key: str, value: Any) -> str:
-    """Format a valid setting value the way a person would read it."""
+    """Format a valid setting value the way Settings shows it."""
+    from .settings_schema import DEVICE_NAMES, SETTINGS_BY_KEY, format_number
+
     if type(value) is bool:
         return "on" if value else "off"
     if value is None:
@@ -136,16 +138,25 @@ def _format_setting_value(key: str, value: Any) -> str:
         return ", ".join(value) or "none"
     if key == "sample_rate":
         return f"{value:,} Hz"
-    if key.endswith("_ms"):
-        return f"{value} ms"
-    if key in {"max_recording_duration", "ollama_timeout_seconds"}:
-        return f"{value} seconds"
+    if key == "device":
+        return DEVICE_NAMES.get(value, value)
+    setting = SETTINGS_BY_KEY.get(key)
+    if setting and setting.level_names:
+        return setting.level_names[value - int(setting.min_value or 0)]
+    if setting and setting.control == "number":
+        return f"{format_number(value, setting)} {setting.unit}"
     return str(value)
 
 
-def _format_saved_value(value: Any) -> str:
-    """Show a rejected saved value briefly, whatever its type."""
+def _format_saved_value(key: str, value: Any) -> str:
+    """Show a rejected saved value briefly, with its config unit if it is a number."""
+    from .settings_schema import SETTINGS_BY_KEY
+
     text = value if isinstance(value, str) else json.dumps(value, default=str)
+    if type(value) in (int, float):
+        setting = SETTINGS_BY_KEY.get(key)
+        unit = "Hz" if key == "sample_rate" else setting.saved_unit if setting else ""
+        text = f"{text} {unit}".rstrip()
     return text if len(text) <= 40 else f"{text[:39]}…"
 
 
@@ -321,7 +332,7 @@ class Config:
                 repairs=[
                     SettingRepair(
                         label=_setting_label(key),
-                        saved=_format_saved_value(persisted[key]),
+                        saved=_format_saved_value(key, persisted[key]),
                         now=_format_setting_value(key, self._config[key]),
                     )
                     for key in sorted(invalid_keys)

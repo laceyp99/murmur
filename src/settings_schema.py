@@ -10,7 +10,7 @@ from .config import DEFAULT_CONFIG, MIN_OLLAMA_TIMEOUT_SECONDS
 
 TAB_ORDER = (
     "General",
-    "VAD",
+    "Speech Detection",
     "Transcription",
     "LLM Cleanup",
     "Data Privacy",
@@ -19,6 +19,8 @@ TAB_ORDER = (
 
 ControlType = Literal["bool", "number", "select", "text", "microphone"]
 ValueType = Literal["bool", "int", "str", "optional_str", "microphone"]
+
+DEVICE_NAMES = {"cuda": "NVIDIA GPU", "cpu": "CPU"}
 
 
 @dataclass(frozen=True)
@@ -36,11 +38,23 @@ class SettingMetadata:
     max_value: float | None = None
     step: float | None = None
     choices: tuple[str, ...] = ()
+    # Names shown for each whole number from min_value to max_value.
+    level_names: tuple[str, ...] = ()
+    # The value box shows config value / unit_size, labeled with unit.
+    unit: str = ""
+    unit_size: int = 1
+    # Slider end labels when they read better in another unit.
+    bound_labels: tuple[str, str] | None = None
     restart_required: bool = False
 
     @property
     def bounded(self) -> bool:
         return self.control == "number"
+
+    @property
+    def saved_unit(self) -> str:
+        """Unit of the raw config value, which can differ from the one shown."""
+        return {60: "sec", 1000: "ms"}.get(self.unit_size, self.unit)
 
 
 SETTINGS: tuple[SettingMetadata, ...] = (
@@ -98,41 +112,49 @@ SETTINGS: tuple[SettingMetadata, ...] = (
     ),
     SettingMetadata(
         key="vad_aggressiveness",
-        label="VAD aggressiveness",
-        tab="VAD",
+        label="Ignore background noise",
+        tab="Speech Detection",
         control="number",
         value_type="int",
         default=DEFAULT_CONFIG["vad_aggressiveness"],
         min_value=0,
         max_value=3,
         step=1,
-        help_text="Higher values reject more background noise but may cut quiet speech.",
+        level_names=("Minimal", "Low", "Medium", "High"),
+        help_text=(
+            "Higher levels ignore more noise but may cut off quiet speech "
+            "(VAD aggressiveness)."
+        ),
         restart_required=True,
     ),
     SettingMetadata(
         key="vad_padding_ms",
-        label="Speech padding",
-        tab="VAD",
+        label="Extra audio around speech",
+        tab="Speech Detection",
         control="number",
         value_type="int",
         default=DEFAULT_CONFIG["vad_padding_ms"],
         min_value=50,
         max_value=800,
         step=10,
-        help_text="Extra audio kept around detected speech starts and stops.",
+        unit="ms",
+        help_text="Raise this if the starts or ends of words get cut off.",
         restart_required=True,
     ),
     SettingMetadata(
         key="vad_silence_duration_ms",
-        label="Silence to stop",
-        tab="VAD",
+        label="Pause between phrases",
+        tab="Speech Detection",
         control="number",
         value_type="int",
         default=DEFAULT_CONFIG["vad_silence_duration_ms"],
         min_value=100,
         max_value=1500,
         step=25,
-        help_text="How long silence must last before murmur finalizes a speech segment.",
+        unit="sec",
+        unit_size=1000,
+        bound_labels=("100 ms", "1.5 sec"),
+        help_text="Silence this long ends a phrase. This does not stop the recording.",
         restart_required=True,
     ),
     SettingMetadata(
@@ -147,7 +169,7 @@ SETTINGS: tuple[SettingMetadata, ...] = (
     ),
     SettingMetadata(
         key="device",
-        label="Device",
+        label="Run transcription on",
         tab="Transcription",
         control="select",
         value_type="str",
@@ -162,12 +184,12 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         control="text",
         value_type="optional_str",
         default=DEFAULT_CONFIG["language"],
-        help_text="Leave blank or enter none for automatic language detection.",
+        help_text="Type to search the list.",
         restart_required=True,
     ),
     SettingMetadata(
         key="max_recording_duration",
-        label="Maximum recording duration",
+        label="Stop recording after",
         tab="Transcription",
         control="number",
         value_type="int",
@@ -175,7 +197,10 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         min_value=30,
         max_value=1800,
         step=30,
-        help_text="Hard stop for one recording, in seconds.",
+        unit="min",
+        unit_size=60,
+        bound_labels=("30 sec", "30 min"),
+        help_text="Recording ends automatically at this limit.",
         restart_required=True,
     ),
     SettingMetadata(
@@ -214,7 +239,8 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         min_value=MIN_OLLAMA_TIMEOUT_SECONDS,
         max_value=300,
         step=5,
-        help_text="Maximum seconds to wait for one final cleanup request.",
+        unit="sec",
+        help_text="Longest wait for one final cleanup request.",
         restart_required=True,
     ),
     SettingMetadata(
@@ -238,21 +264,20 @@ SETTINGS: tuple[SettingMetadata, ...] = (
     ),
     SettingMetadata(
         key="diagnostic_logging",
-        label="Enable diagnostic logging",
+        label="Diagnostic logging",
         tab="Data Privacy",
         control="bool",
         value_type="bool",
         default=DEFAULT_CONFIG["diagnostic_logging"],
-        help_text="Save app events locally without audio, dictated text or vocabulary. Turning this off keeps existing logs.",
+        help_text="Detailed adds troubleshooting info. Logs never include audio, dictated text or vocabulary.",
     ),
     SettingMetadata(
         key="diagnostic_debug",
-        label="Include debug details",
+        label="Detailed diagnostic logging",
         tab="Data Privacy",
         control="bool",
         value_type="bool",
         default=DEFAULT_CONFIG["diagnostic_debug"],
-        help_text="Record additional troubleshooting details when diagnostic logging is on.",
     ),
 )
 
@@ -275,11 +300,26 @@ def clamp_number(value: float, setting: SettingMetadata) -> int:
 
 
 def parse_numeric_text(text: str, setting: SettingMetadata) -> int:
-    """Parse and clamp user-entered numeric text."""
+    """Convert text in the setting's display unit to a clamped config value."""
     try:
-        return clamp_number(float(text.strip()), setting)
+        return clamp_number(float(text.strip()) * setting.unit_size, setting)
     except (TypeError, ValueError, OverflowError) as exc:
         raise NumericSettingError(setting.key) from exc
+
+
+def format_number(value: int, setting: SettingMetadata) -> str:
+    """Format a config value in the setting's display unit.
+
+    Every slider step gets the same number of decimals, so the text keeps its
+    width while dragging.
+    """
+
+    def decimals(number: float) -> int:
+        return len(f"{number:.3f}".rstrip("0").partition(".")[2])
+
+    shown = value / setting.unit_size
+    step = (setting.step or 1) / setting.unit_size
+    return f"{shown:.{max(decimals(shown), decimals(step))}f}"
 
 
 def normalize_value(value: Any, setting: SettingMetadata) -> Any:
