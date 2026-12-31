@@ -51,6 +51,11 @@ class SettingMetadata:
     def bounded(self) -> bool:
         return self.control == "number"
 
+    @property
+    def saved_unit(self) -> str:
+        """Unit of the raw config value, which can differ from the one shown."""
+        return {60: "sec", 1000: "ms"}.get(self.unit_size, self.unit)
+
 
 SETTINGS: tuple[SettingMetadata, ...] = (
     SettingMetadata(

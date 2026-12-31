@@ -148,9 +148,15 @@ def _format_setting_value(key: str, value: Any) -> str:
     return str(value)
 
 
-def _format_saved_value(value: Any) -> str:
-    """Show a rejected saved value briefly, whatever its type."""
+def _format_saved_value(key: str, value: Any) -> str:
+    """Show a rejected saved value briefly, with its config unit if it is a number."""
+    from .settings_schema import SETTINGS_BY_KEY
+
     text = value if isinstance(value, str) else json.dumps(value, default=str)
+    if type(value) in (int, float):
+        setting = SETTINGS_BY_KEY.get(key)
+        unit = "Hz" if key == "sample_rate" else setting.saved_unit if setting else ""
+        text = f"{text} {unit}".rstrip()
     return text if len(text) <= 40 else f"{text[:39]}…"
 
 
@@ -326,7 +332,7 @@ class Config:
                 repairs=[
                     SettingRepair(
                         label=_setting_label(key),
-                        saved=_format_saved_value(persisted[key]),
+                        saved=_format_saved_value(key, persisted[key]),
                         now=_format_setting_value(key, self._config[key]),
                     )
                     for key in sorted(invalid_keys)

@@ -479,3 +479,32 @@ def test_repair_notice_matches_what_settings_shows(tmp_path, monkeypatch):
         "Ollama timeout": "15 sec",
         "Detailed diagnostic logging": "off",
     }
+
+
+def test_repair_notice_shows_saved_numbers_in_config_units(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    config_dir = tmp_path / "murmur"
+    config_dir.mkdir()
+    invalid = {
+        "sample_rate": 5,
+        "vad_aggressiveness": 9,
+        "vad_padding_ms": "lots",
+        "vad_silence_duration_ms": 99999,
+        "max_recording_duration": 5,
+        "ollama_timeout_seconds": 0.5,
+        "diagnostic_debug": 1,
+    }
+    (config_dir / "config.json").write_text(json.dumps(invalid), encoding="utf-8")
+
+    notice = Config().consume_startup_notice()
+
+    assert notice
+    assert {repair.label: repair.saved for repair in notice.repairs} == {
+        "Sample rate": "5 Hz",
+        "Ignore background noise": "9",
+        "Extra audio around speech": "lots",
+        "Pause between phrases": "99999 ms",
+        "Stop recording after": "5 sec",
+        "Ollama timeout": "0.5 sec",
+        "Detailed diagnostic logging": "1",
+    }

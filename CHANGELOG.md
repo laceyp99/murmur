@@ -15,6 +15,7 @@ Release versions are declared in `pyproject.toml`.
 - Language is now a searchable list instead of a text field.
 - Diagnostic logging is one Paused, Basic or Detailed choice. Pausing remembers the Detailed preference.
 - Sliders show units beside their values. Pause between phrases is shown in seconds and the recording limit in minutes.
+- The startup repair notice shows values the way Settings does, with units for saved numbers.
 
 ## [0.2.26] - 2026-12-30
 
