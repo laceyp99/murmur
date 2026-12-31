@@ -31,12 +31,17 @@ def find_language(text: str, names: dict[str, str]) -> str | None:
 
 
 def matching_languages(text: str, names: dict[str, str]) -> list[str]:
-    """Return names containing the text, listing those that start with it first."""
+    """Return matching names, best first: exact code, then prefix, then the rest."""
     text = text.strip().lower()
     matches = [
-        name for code, name in names.items() if text in name.lower() or text == code
+        (code, name)
+        for code, name in names.items()
+        if text == code or text in name.lower()
     ]
-    return sorted(matches, key=lambda name: not name.lower().startswith(text))
+    matches.sort(
+        key=lambda match: (match[0] != text, not match[1].lower().startswith(text))
+    )
+    return [name for _, name in matches]
 
 
 class LanguagePicker(ctk.CTkFrame):

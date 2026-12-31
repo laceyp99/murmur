@@ -24,5 +24,12 @@ def test_search_lists_names_starting_with_the_text_first():
     assert matching_languages("span", names) == ["Spanish"]
     assert matching_languages("ma", names)[0].startswith("Ma")
     assert "German" in matching_languages("ma", names)
-    assert "German" in matching_languages("de", names)
     assert matching_languages("zzz", names) == []
+
+
+def test_search_puts_an_exact_code_match_first():
+    # Enter picks the first result, so "es" must not choose Estonian.
+    names = language_names()
+
+    for code, name in names.items():
+        assert matching_languages(code, names)[0] == name
