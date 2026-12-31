@@ -375,6 +375,7 @@ def test_live_worker_flushes_trailing_speech_on_stop():
         (VADSettings(silence_duration_ms=800), 30, 1),
         # Both phrases are too short alone. Apply the minimum after merging.
         (VADSettings(min_segment_duration_ms=800), 22, 1),
+        (VADSettings(min_segment_duration_ms=900), 30, 0),
     ],
 )
 def test_live_and_offline_agree_on_padded_pause(settings, gap_frames, count):
