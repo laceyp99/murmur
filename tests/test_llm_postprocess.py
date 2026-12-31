@@ -1076,6 +1076,16 @@ def test_invented_greeting_cannot_hide_assistant_output(output):
             "Hi Pat, here's the cleaned transcript: Send the notes.",
         ),
         ("hi Pat send the notes", "Hi Pat, Sure! I can send the notes."),
+        ("hi Pat make sure you send the notes", "Hi Pat, Sure! Send the notes."),
+        ("hi Pat send the notes", "Hi Pat, Assistant: Send the notes."),
+        (
+            "hi Pat send the notes",
+            "Hi, Pat, here's the cleaned transcript: Send the notes.",
+        ),
+        (
+            "good morning Pat send the notes",
+            "Good morning, Pat! Here's the cleaned transcript: Send the notes.",
+        ),
         (
             "send the notes",
             "Hi Nora,\n\nHere's the cleaned transcript: Send the notes.",
@@ -1093,14 +1103,38 @@ def test_preserved_greeting_cannot_hide_assistant_output(dictation, output):
     assert result.text == dictation
 
 
-def test_cleanup_keeps_dictated_greeting_and_acknowledgement():
-    output = "Hi Pat, sure, I can send the notes."
+@pytest.mark.parametrize(
+    ("dictation", "output"),
+    [
+        ("hi Pat sure I can send the notes", "Hi Pat, sure, I can send the notes."),
+        ("high Pat sure I can", "Hi Pat,\n\nSure, I can."),
+        ("hi Jon sure I can", "Hi John, Sure, I can."),
+        ("hey yeah sure I can", "Hey yeah, sure, I can."),
+        ("hi Pat hi Pat sure I can", "Hi Pat, Sure, I can."),
+        (
+            "hey I am late of course the train broke down",
+            "Hey I'm late. Of course the train broke down.",
+        ),
+    ],
+)
+def test_cleanup_keeps_dictated_greeting_and_acknowledgement(dictation, output):
     processor = LLMPostProcessor(ScriptedClient(output), speaker_names=["Pat"])
 
-    result = processor.process("hi Pat sure I can send the notes")
+    result = processor.process(dictation)
 
     assert result.status == "success"
     assert result.text == output
+
+
+def test_cleanup_keeps_spoken_acknowledgement_after_removing_invented_name():
+    processor = LLMPostProcessor(
+        ScriptedClient("Hi Pat, Sure, I can."), speaker_names=["Pat"]
+    )
+
+    result = processor.process("hi sure I can")
+
+    assert result.status == "success"
+    assert result.text == "Sure, I can."
 
 
 @pytest.mark.parametrize(

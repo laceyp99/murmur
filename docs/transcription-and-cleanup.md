@@ -170,12 +170,14 @@ text. The gate rejects output when it is:
 - Opened with an assistant-style phrase the dictation did not open with, such as
   "sure", "of course", or "here's the cleaned transcript". The check also
   covers these phrases immediately after a retained greeting such as "Hi Pat,".
-  Murmur keeps the phrase if you dictated it there. Filler and repeated words
-  in the dictation are ignored.
+  Murmur compares the phrase at the same position in the dictation, allowing
+  spelling corrections such as "High Pat" to "Hi Pat". Filler and repeated
+  words in the dictation are ignored.
 - Much longer than the input.
 - Markdown heading shaped.
 - List shaped.
-- Chat transcript shaped with labels such as `user:` or `assistant:`.
+- Chat transcript shaped with labels such as `user:` or `assistant:`, including
+  a label immediately after a greeting.
 
 This is intentionally conservative. The LLM pass should improve punctuation,
 capitalization, spacing, and obvious recognition mistakes, but it should not
