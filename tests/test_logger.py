@@ -78,7 +78,14 @@ def test_training_write_failure_omits_private_data(monkeypatch, tmp_path, capsys
     assert not list(data_logger.audio_dir.glob("*.wav"))
 
 
+def use_distinct_save_times(monkeypatch):
+    # Back-to-back saves can share a Windows clock tick and thus a WAV filename.
+    times = (datetime(2026, 1, 1, 12, 0, second, tzinfo=UTC) for second in range(60))
+    monkeypatch.setattr(logger_module, "datetime", SimpleNamespace(now=times.__next__))
+
+
 def test_save_after_truncated_metadata_starts_a_new_row(monkeypatch, tmp_path):
+    use_distinct_save_times(monkeypatch)
     monkeypatch.setattr(logger_module, "get_config", lambda: FakeConfig())
     logger = DataLogger(tmp_path)
     truncated = b'{"transcription":"\xc3'
@@ -96,6 +103,7 @@ def test_save_after_truncated_metadata_starts_a_new_row(monkeypatch, tmp_path):
 def test_disk_full_mid_row_preserves_previous_record_and_allows_retry(
     monkeypatch, tmp_path, capsys
 ):
+    use_distinct_save_times(monkeypatch)
     monkeypatch.setattr(logger_module, "get_config", lambda: FakeConfig())
     logger = DataLogger(tmp_path)
     previous = logger.log(make_audio_data(), "previous")
