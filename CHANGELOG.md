@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.27] - 2026-12-31
+
+### Fixed
+
+- Live dictation now keeps phrases together across short pauses that offline transcription would treat as part of the same segment. Stopping still sends the remaining audio for transcription immediately.
+
 ## [0.2.26] - 2026-12-30
 
 ### Fixed
