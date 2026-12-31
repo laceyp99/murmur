@@ -516,7 +516,7 @@ def test_cleanup_prompt_changes_require_cleanup_version_bump():
     prompt_hash = hashlib.sha256(
         json.dumps([DEFAULT_SYSTEM_PROMPT, FEW_SHOT_MESSAGES]).encode("utf-8")
     ).hexdigest()[:12]
-    assert (CLEANUP_VERSION, prompt_hash) == ("v4", "55fb6dbb4465")
+    assert (CLEANUP_VERSION, prompt_hash) == ("v5", "55fb6dbb4465")
 
 
 def test_llm_post_processor_renders_vocab_under_header_in_system_message():
@@ -1044,6 +1044,34 @@ def test_cleanup_rejects_invented_acknowledgements_and_preambles(dictation, outp
 
     assert result.status == "failed"
     assert result.text == dictation
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "Hi Pat, Sure! I can send the notes.",
+        "Hello,\n\nHere's the cleaned transcript: Send the notes.",
+        "Hi Pat, Assistant: Send the notes.",
+    ],
+)
+def test_invented_greeting_cannot_hide_assistant_output(output):
+    dictation = "send the notes"
+    processor = LLMPostProcessor(ScriptedClient(output), speaker_names=["Pat"])
+
+    result = processor.process(dictation)
+
+    assert result.status == "failed"
+    assert result.text == dictation
+
+
+def test_cleanup_keeps_dictated_greeting_and_acknowledgement():
+    output = "Hi Pat, sure, I can send the notes."
+    processor = LLMPostProcessor(ScriptedClient(output), speaker_names=["Pat"])
+
+    result = processor.process("hi Pat sure I can send the notes")
+
+    assert result.status == "success"
+    assert result.text == output
 
 
 @pytest.mark.parametrize(

@@ -117,7 +117,7 @@ FEW_SHOT_MESSAGES = [
 # and traced back to the code that produced them. Bump it whenever cleanup
 # behavior changes: prompt, few-shot examples, output normalization, or the
 # acceptance gate. A test pins a hash of the prompt and examples to this label.
-CLEANUP_VERSION = "v4"
+CLEANUP_VERSION = "v5"
 
 CONTEXT_SIZE = 4096
 CONTEXT_HEADROOM = 0.10
@@ -551,16 +551,13 @@ class LLMPostProcessor:
             return CleanupResult(cleaned_input, "failed")
 
         elapsed = time.time() - start_time
-        normalized_result = self._normalize_output(result)
-        if self._is_acceptable_output(normalized_result, cleaned_input):
+        candidate = strip_invented_greeting(
+            cleaned_input, self._normalize_output(result), self.speaker_names
+        )
+        if self._is_acceptable_output(candidate, cleaned_input):
             observe("success", "cleanup_applied", "success")
             diagnostics.info("LLM post-processing completed.", elapsed_s=elapsed)
-            return CleanupResult(
-                strip_invented_greeting(
-                    cleaned_input, normalized_result, self.speaker_names
-                ),
-                "success",
-            )
+            return CleanupResult(candidate, "success")
 
         observe("failed", "cleanup_output_rejected", "error")
         diagnostics.warning(
