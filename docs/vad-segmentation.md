@@ -43,11 +43,8 @@ The VAD timing model starts with `VADSettings`. In normal app runtime,
 | `min_segment_duration_ms` | 220 | 220 | Shorter segments are discarded. |
 | `merge_gap_ms` | 120 | 120 | Small gaps between padded segments are merged. |
 
-`start_padding_ms` is derived from the user-facing `vad_padding_ms` setting in
-the app config. The configured value becomes end padding, and start padding is
-roughly 60 percent of that value. The current app defaults therefore produce
-132 ms of start padding, 220 ms of end padding, a 400 ms silence close window,
-and a 20 ms WebRTC frame size.
+**Extra audio around speech** controls how much audio Murmur keeps on both
+sides of each phrase. It keeps a little more at the end than at the start.
 
 ## Segment State Machine
 
@@ -89,16 +86,13 @@ flowchart TB
     Seal -->|long enough| Callback["on_segment(LiveSpeechSegment)"]
 ```
 
-The live worker keeps a segment open until silence reaches the close threshold
-and the next speech frame could no longer merge with it. The offline segmenter
-merges when the gap **after padding** is at most the merge limit. Live VAD
-therefore waits for silence to exceed the sum of end padding, merge gap and
-start padding. Both paths trim padding to exact samples.
+Live and offline detection both account for the extra audio around each
+phrase when deciding where to split. A brief pause can keep two phrases
+together. A longer pause lets Whisper start transcribing the completed
+phrase while you continue recording.
 
-With the app defaults, 220 + 120 + 132 = 472 ms. The first 20 ms frame past
-that limit ends at 480 ms. If speech resumes after 460 ms, Whisper gets one
-combined segment. A longer silence lets Whisper start work during recording.
-Stopping flushes available audio immediately, without waiting for more silence.
+When you stop, Murmur sends the remaining audio to Whisper immediately.
+It does not wait for more silence.
 
 ## Offline VAD Details
 

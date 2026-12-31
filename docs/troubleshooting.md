@@ -55,11 +55,9 @@ those finalization steps. Pressing stop sends the remaining audio for
 transcription immediately, without waiting for more silence.
 
 In **Settings > Speech Detection**, **Pause between phrases** sets a minimum.
-With **Extra audio around speech** at its default of 220 ms, Murmur needs
-0.480 seconds of silence to tell whether the next phrase belongs to the same
-segment. Lowering the pause below 0.480 seconds won't speed up that handoff.
-Reducing **Extra audio around speech** can shorten the wait, but may clip
-the starts or ends of words.
+If lowering it makes no difference, Murmur may still need more silence to
+keep the extra audio around each phrase. Reducing **Extra audio around
+speech** can shorten that wait, but may clip the starts or ends of words.
 
 ### Ollama warmup or cleanup failed
 
