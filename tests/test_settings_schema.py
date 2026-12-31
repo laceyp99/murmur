@@ -7,6 +7,7 @@ from src.settings_schema import (
     TAB_ORDER,
     NumericSettingError,
     SettingMetadata,
+    format_number,
     normalize_value,
     parse_numeric_text,
     settings_for_tab,
@@ -29,7 +30,7 @@ def test_settings_metadata_covers_gui_managed_config_without_sample_rate():
 def test_tabs_have_expected_order_and_settings():
     assert TAB_ORDER == (
         "General",
-        "VAD",
+        "Speech Detection",
         "Transcription",
         "LLM Cleanup",
         "Data Privacy",
@@ -73,7 +74,7 @@ def test_microphone_preference_normalizes_without_persisting_device_index():
     ) == {"name": "Focusrite", "hostapi": "WASAPI"}
     assert normalize_value({"name": "Focusrite"}, setting) is None
     assert setting.restart_required is False
-    assert [setting.key for setting in settings_for_tab("VAD")] == [
+    assert [setting.key for setting in settings_for_tab("Speech Detection")] == [
         "vad_aggressiveness",
         "vad_padding_ms",
         "vad_silence_duration_ms",
@@ -118,6 +119,31 @@ def test_numeric_text_entry_allows_values_between_slider_steps():
     vad_padding = SETTINGS_BY_KEY["vad_padding_ms"]
 
     assert parse_numeric_text("237", vad_padding) == 237
+
+
+def test_numbers_convert_between_display_and_config_units():
+    pause = SETTINGS_BY_KEY["vad_silence_duration_ms"]
+    limit = SETTINGS_BY_KEY["max_recording_duration"]
+
+    assert format_number(425, pause) == "0.425"
+    assert parse_numeric_text("1.2", pause) == 1200
+    assert format_number(400, pause) == "0.400"
+    assert format_number(300, limit) == "5.0"
+    assert format_number(45, limit) == "0.75"
+    assert format_number(220, SETTINGS_BY_KEY["vad_padding_ms"]) == "220"
+    assert parse_numeric_text("0.5", limit) == 30
+    assert parse_numeric_text("300", limit) == 1800
+
+
+@pytest.mark.parametrize(
+    "key", ["vad_padding_ms", "vad_silence_duration_ms", "max_recording_duration"]
+)
+def test_displayed_numbers_never_change_the_saved_value(key: str):
+    setting = SETTINGS_BY_KEY[key]
+    assert setting.min_value is not None
+    assert setting.max_value is not None
+    for value in range(int(setting.min_value), int(setting.max_value) + 1):
+        assert parse_numeric_text(format_number(value, setting), setting) == value
 
 
 @pytest.mark.parametrize("value", ["abc", "inf"])

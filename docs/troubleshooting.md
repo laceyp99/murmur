@@ -54,11 +54,12 @@ the stop hotkey. The remaining delay is usually the last queued segment and
 those finalization steps. Pressing stop sends the remaining audio for
 transcription immediately, without waiting for more silence.
 
-During recording, **Settings > VAD > Silence to stop** sets a minimum.
-With the default **Speech padding** of 220 ms, Murmur needs at least 480 ms
-of silence to tell whether the next phrase belongs to the same segment.
-Lowering **Silence to stop** below 480 ms won't speed up that handoff.
-Reducing **Speech padding** can shorten the wait, but may clip word edges.
+In **Settings > Speech Detection**, **Pause between phrases** sets a minimum.
+With **Extra audio around speech** at its default of 220 ms, Murmur needs
+0.480 seconds of silence to tell whether the next phrase belongs to the same
+segment. Lowering the pause below 0.480 seconds won't speed up that handoff.
+Reducing **Extra audio around speech** can shorten the wait, but may clip
+the starts or ends of words.
 
 ### Ollama warmup or cleanup failed
 

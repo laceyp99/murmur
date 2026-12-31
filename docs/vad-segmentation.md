@@ -36,10 +36,10 @@ The VAD timing model starts with `VADSettings`. In normal app runtime,
 | Setting | Class default | App runtime default | Purpose |
 | --- | ---: | ---: | --- |
 | `frame_duration_ms` | 20 | 20 | Fixed frame size passed to WebRTC VAD. |
-| `aggressiveness` | 1 | `vad_aggressiveness` = 1 | WebRTC speech detection strictness. |
+| `aggressiveness` | 1 | `vad_aggressiveness` = 1 | WebRTC speech detection strictness, shown in Settings as **Ignore background noise**. |
 | `start_padding_ms` | 132 | derived from `vad_padding_ms` | Audio kept before detected speech starts. |
-| `end_padding_ms` | 220 | `vad_padding_ms` = 220 | Audio kept after detected speech ends. |
-| `silence_duration_ms` | 320 | `vad_silence_duration_ms` = 400 | Silence needed before closing a segment. |
+| `end_padding_ms` | 220 | `vad_padding_ms` = 220 | Audio kept after detected speech ends, shown in Settings as **Extra audio around speech**. |
+| `silence_duration_ms` | 320 | `vad_silence_duration_ms` = 400 | Silence needed before closing a segment, shown in Settings as **Pause between phrases**. |
 | `min_segment_duration_ms` | 220 | 220 | Shorter segments are discarded. |
 | `merge_gap_ms` | 120 | 120 | Small gaps between padded segments are merged. |
 
