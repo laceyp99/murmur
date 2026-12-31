@@ -1,3 +1,4 @@
+import errno
 import json
 import threading
 import wave
@@ -90,6 +91,51 @@ def test_save_after_truncated_metadata_starts_a_new_row(monkeypatch, tmp_path):
     assert damaged == truncated
     assert json.loads(first)["transcription"] == "Café"
     assert json.loads(second)["transcription"] == "Next"
+
+
+def test_disk_full_mid_row_preserves_previous_record_and_allows_retry(
+    monkeypatch, tmp_path, capsys
+):
+    monkeypatch.setattr(logger_module, "get_config", lambda: FakeConfig())
+    logger = DataLogger(tmp_path)
+    previous = logger.log(make_audio_data(), "previous")
+    wav = logger.audio_dir / previous.audio_file
+    audio = wav.read_bytes()
+    history = logger.metadata_file.read_bytes()
+    original_open = Path.open
+
+    def open_with_disk_limit(path, *args, **kwargs):
+        stream = original_open(path, *args, **kwargs)
+        if path == logger.metadata_file:
+            write = stream.write
+
+            def partial_write(row):
+                write(row[: len(row) // 2])
+                stream.flush()
+                raise OSError(errno.ENOSPC, "disk full", str(path))
+
+            stream.write = partial_write
+        return stream
+
+    with monkeypatch.context() as disk:
+        disk.setattr(Path, "open", open_with_disk_limit)
+        assert logger.log(make_audio_data(), "private dictation") is None
+
+    assert list(logger.audio_dir.iterdir()) == [wav]
+    assert wav.read_bytes() == audio
+    damaged = logger.metadata_file.read_bytes()
+    assert damaged.startswith(history + b"{")
+    assert not damaged.endswith(b"\n")
+    output = capsys.readouterr().out
+    assert "Failed to save training data" in output
+    assert "private dictation" not in output
+    assert str(tmp_path) not in output
+
+    retry = logger.log(make_audio_data(), "recovered")
+    assert (logger.audio_dir / retry.audio_file).is_file()
+    last = json.loads(logger.metadata_file.read_bytes().splitlines()[-1])
+    assert last["transcription"] == "recovered"
+    assert last["audio_file"] == retry.audio_file
 
 
 def test_failed_metadata_append_removes_only_new_wav(monkeypatch, tmp_path, capsys):
