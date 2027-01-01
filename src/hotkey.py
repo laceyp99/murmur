@@ -34,8 +34,6 @@ def is_hotkey_valid(hotkey: str) -> bool:
 
 
 class HotkeyState(Enum):
-    """State of the hotkey system."""
-
     IDLE = "idle"
     RECORDING = "recording"
     PROCESSING = "processing"
@@ -316,7 +314,6 @@ class HotkeyManager:
             self._activate(None)
 
     def _on_hotkey_pressed(self, binding: _Binding | None = None) -> bool:
-        """Handle hotkey press event."""
         with self._lock:
             if self._stopped or self._changing or binding is not self._binding:
                 return True
@@ -382,16 +379,13 @@ class HotkeyManager:
             self._stopped = False
 
     def set_processing(self) -> None:
-        """Set state to processing."""
         with self._lock:
             self._set_state(HotkeyState.PROCESSING)
 
     def get_state(self) -> HotkeyState:
-        """Get the current state."""
         return self._state
 
     def is_registered(self) -> bool:
-        """Check if the hotkey is registered."""
         return self._binding is not None
 
 
