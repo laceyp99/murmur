@@ -65,11 +65,11 @@ class WebRTCVADSegmenter:
             frame_duration_ms=self.frame_duration_ms,
         )
         raw_segments = self._detect_segments(frames, vad_audio.size)
-        merged_segments = self._merge_segments(raw_segments)
-        output_segments = self._map_segments_to_output_samples(
-            merged_segments,
-            total_samples=mono_audio.size,
-        )
+        output_segments = self._merge_segments(raw_segments)
+        if self.sample_rate != self.vad_sample_rate:
+            output_segments = self._map_segments_to_output_samples(
+                output_segments, total_samples=mono_audio.size
+            )
 
         return [
             SpeechSegment(
@@ -89,15 +89,6 @@ class WebRTCVADSegmenter:
         total_samples: int,
     ) -> list[_SegmentBounds]:
         """Map analysis-domain segment bounds back to the original waveform."""
-        if self.sample_rate == self.vad_sample_rate:
-            return [
-                _SegmentBounds(
-                    start_sample=max(0, segment.start_sample),
-                    end_sample=min(total_samples, segment.end_sample),
-                )
-                for segment in segments
-            ]
-
         sample_ratio = self.sample_rate / self.vad_sample_rate
         mapped_segments: list[_SegmentBounds] = []
         for segment in segments:
