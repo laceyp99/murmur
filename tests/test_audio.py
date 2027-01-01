@@ -1055,19 +1055,37 @@ def test_audio_callback_caps_audio_at_max_recording_duration(monkeypatch):
     np.testing.assert_array_equal(callback_blocks[1], second_block[:2])
 
 
-def test_audio_callback_notifies_recording_limit_once(monkeypatch):
+def test_recording_limit_notifies_once_after_delayed_final_block(monkeypatch):
     recorder = start_fake_recorder(monkeypatch)
     limit_events = []
     recorder.set_recording_limit_callback(limit_events.append)
+    entered, release = threading.Event(), threading.Event()
+
+    def delay_delivery(block):
+        entered.set()
+        release.wait(3)
+
+    recorder.set_block_callback(delay_delivery)
 
     capped_block = np.array([[0.1], [0.2], [0.3], [0.4], [0.5]], dtype=np.float32)
     extra_block = np.array([[0.6], [0.7], [0.8]], dtype=np.float32)
 
-    recorder._audio_callback(capped_block, frames=5, time_info=None, status=None)
-    recorder._audio_callback(extra_block, frames=3, time_info=None, status=None)
+    worker = threading.Thread(
+        target=recorder._audio_callback, args=(capped_block, 5, None, None)
+    )
+    worker.start()
+    try:
+        assert entered.wait(2)
+        recorder._audio_callback(extra_block, frames=3, time_info=None, status=None)
+        assert limit_events == []
+    finally:
+        release.set()
+        worker.join(3)
 
+    assert not worker.is_alive()
     assert limit_events == [pytest.approx(0.5)]
     assert recorder.is_recording() is False
+    np.testing.assert_array_equal(recorder.stop_recording().audio, capped_block.ravel())
     recorder.close()
 
 

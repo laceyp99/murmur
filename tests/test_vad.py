@@ -145,7 +145,7 @@ def test_segment_audio_merges_padded_segments_across_short_gap():
 def test_segment_audio_flushes_trailing_speech_at_end_of_clip():
     sample_rate = 16000
     frame_samples = 320
-    audio = np.ones(frame_samples * 3, dtype=np.float32)
+    audio = np.arange(frame_samples * 3 - 7, dtype=np.float32) / 1000
     segmenter = WebRTCVADSegmenter(
         sample_rate=sample_rate,
         frame_duration_ms=20,
@@ -161,7 +161,8 @@ def test_segment_audio_flushes_trailing_speech_at_end_of_clip():
 
     assert len(segments) == 1
     assert segments[0].start_sample == frame_samples
-    assert segments[0].end_sample == frame_samples * 3
+    assert segments[0].end_sample == len(audio)
+    np.testing.assert_array_equal(segments[0].audio, audio[frame_samples:])
 
 
 def test_segment_audio_drops_segments_shorter_than_minimum_duration():
