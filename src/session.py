@@ -122,7 +122,7 @@ class SessionView(NamedTuple):
 
 def session_view(session: Session) -> SessionView:
     """Describe the session's current stage for every surface at once."""
-    # An attempt that never captured showed no pill, so cancelling it stays quiet.
+    # An attempt that never captured shows no pill, because a cancel would not clear it.
     captured = session.request.capture_committed
     match session.stage:
         case Stage.PREPARING:
@@ -134,7 +134,7 @@ def session_view(session: Session) -> SessionView:
             return SessionView(
                 "Microphone error" if session.capture_error else "Finalizing...",
                 HotkeyState.PROCESSING,
-                (PROCESSING, PROCESSING_TRANSCRIBING),
+                (PROCESSING, PROCESSING_TRANSCRIBING) if captured else None,
             )
         case Stage.CANCELLING:
             return SessionView(

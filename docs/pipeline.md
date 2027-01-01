@@ -284,7 +284,7 @@ stateDiagram-v2
 | --- | --- | --- | --- |
 | Preparing | `Preparing...` | Press cancels | None |
 | Recording | `Recording...` | Press stops | Timer and loudness bars |
-| Finalizing | `Finalizing...`, or `Microphone error` if the microphone stopped | Locked | `Transcribing` |
+| Finalizing | `Finalizing...`, or `Microphone error` if the microphone stopped | Locked | `Transcribing`, if capture had started |
 | Cancelling | `Cancelled` | Locked | `Cancelled`, if capture had started |
 | Delivering | Unchanged | Locked | Unchanged until the result |
 | Done | `Ready` | Ready | Result or `Cancelled` fades out |

@@ -1390,6 +1390,26 @@ def test_aborted_startup_stays_locked_until_its_cancel_finishes(monkeypatch):
     assert app.hotkey_manager.idle_calls == 1
 
 
+def test_mic_error_then_cancel_before_commit_leaves_no_pill(monkeypatch, overlay_calls):
+    app = make_startup_app(monkeypatch)
+    finish_stop = app._finish_recording_stop
+    # Hold cleanup, as if the microphone error's thread were waiting for startup.
+    monkeypatch.setattr(app, "_finish_recording_stop", lambda: None)
+
+    def fail_then_cancel():
+        app._on_capture_error("Microphone disconnected", session=app._session)
+        app._on_recording_cancel(app._session.id)
+
+    app.recorder.start_recording = fail_then_cancel
+
+    app._on_recording_start(RecordingRequest())
+    finish_stop()
+
+    assert app._session.stage is Stage.DONE
+    assert app.tray.statuses[-1] == "Ready"
+    assert overlay_calls == []
+
+
 def test_mic_error_between_commit_and_cue_suppresses_recording_cue(
     monkeypatch, overlay_calls
 ):
@@ -3247,6 +3267,7 @@ def test_statistics_files_unexpected_finalize_error_under_finalization(
         raise RuntimeError("cleanup bug")
 
     monkeypatch.setattr(app, "_stop_and_finalize_session", fail_finalize)
+    app._session.advance(Stage.FINALIZING)
     with pytest.raises(RuntimeError):
         app._finish_recording_stop()
     row = usage_service.export_rows().result(timeout=3)[0]
