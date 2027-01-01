@@ -53,12 +53,10 @@ from .transcription_live import (
 )
 from .tray import TrayManager
 from .usage_stats import SessionCollector, get_usage_stats
-from .vad import (
-    LiveSpeechSegment,
-    LiveVADSegmentationWorker,
-    VADSettings,
-    WebRTCVADSegmenter,
-)
+from .vad_config import VADSettings
+from .vad_live import LiveVADSegmentationWorker
+from .vad_segmenter import WebRTCVADSegmenter
+from .vad_types import LiveSpeechSegment
 from .windows_identity import configure_windows_app_identity
 
 # Fixed, content-safe overlay messages; transcript text never reaches the overlay.
@@ -124,12 +122,7 @@ class MurmurApp:
     _pending_copy: _PendingCopy | None = None
 
     def __init__(self, preload_model: bool = True) -> None:
-        """
-        Initialize the murmur application.
-
-        Args:
-            preload_model: Whether to preload the Whisper model on startup.
-        """
+        """Optionally preload the Whisper model at startup."""
         configure_windows_app_identity()
         self.config = get_config()
         diagnostics.configure(
@@ -292,7 +285,6 @@ class MurmurApp:
                 "Could not keep microphone ready; using on-demand capture"
             )
 
-        # Register hotkey
         success = self.hotkey_manager.register(
             on_start=self._on_recording_start,
             on_stop=self._on_recording_stop,
@@ -304,7 +296,7 @@ class MurmurApp:
 
         diagnostics.info("==================================================")
         diagnostics.info("murmur - Local Speech-to-Text")
-        device = self.transcriber.get_device_info()["device"]
+        device = self.transcriber.device
         if device in ("cpu", "cuda"):
             diagnostics.info("Transcription device", device=device)
         logging_enabled = self.logger.is_enabled()
@@ -370,7 +362,6 @@ class MurmurApp:
             )
 
     def stop(self) -> None:
-        """Stop the application."""
         if self._shutdown_event.is_set():
             return
         self._shutdown_event.set()
@@ -417,7 +408,6 @@ class MurmurApp:
                 service.close()
 
     def _on_recording_start(self, request: RecordingRequest) -> None:
-        """Handle recording start."""
         with self._lifecycle_lock:
             self._start_recording_session(request)
 
@@ -894,7 +884,6 @@ class MurmurApp:
         *,
         finalization_started_at: float,
     ) -> None:
-        """Process recorded audio through transcription."""
         self.hotkey_manager.set_processing()
 
         diagnostics.info("Processing audio...", duration_s=audio_data.duration)
@@ -1265,7 +1254,6 @@ class MurmurApp:
         self.live_transcription_worker = worker
 
     def _stop_live_transcription(self) -> None:
-        """Stop the background live transcription worker."""
         if self.live_transcription_worker is None:
             return
 
@@ -1351,7 +1339,6 @@ class MurmurApp:
 
 
 def main() -> None:
-    """Main entry point for the application."""
     # The console script enters here directly; run.py has usually started this.
     capture_build_info_in_background()
     diagnostics.info("Starting murmur...")

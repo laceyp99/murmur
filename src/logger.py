@@ -150,7 +150,6 @@ class DataLogger:
             return log_entry
 
     def _save_wav(self, output: BinaryIO, audio_data: AudioData) -> None:
-        """Save audio data as a WAV file."""
         # Convert float32 [-1, 1] to int16
         audio_int16 = (audio_data.audio * 32767).astype(np.int16)
 
@@ -161,17 +160,12 @@ class DataLogger:
             wav_file.writeframes(audio_int16.tobytes())
 
     def is_enabled(self) -> bool:
-        """Check if logging is enabled."""
         return self._enabled
 
     def set_enabled(self, enabled: bool) -> None:
         """Enable or disable logging, waiting for any in-progress write."""
         with self._lock:
             self._enabled = enabled
-
-    def get_log_directory(self) -> Path:
-        """Get the logging directory path."""
-        return self.log_dir
 
     def purge_all(self) -> int:
         """Delete all logged training data and return the number of files removed.
@@ -223,7 +217,6 @@ class DataLogger:
         )
 
 
-# Global logger instance
 _logger: DataLogger | None = None
 
 

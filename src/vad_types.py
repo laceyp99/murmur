@@ -16,11 +16,6 @@ class AudioFrame:
     audio: np.ndarray
     pcm16: bytes
 
-    @property
-    def sample_count(self) -> int:
-        """Return the number of real samples in the frame before padding."""
-        return self.end_sample - self.start_sample
-
 
 @dataclass(frozen=True)
 class SpeechSegment:

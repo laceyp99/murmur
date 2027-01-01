@@ -41,7 +41,6 @@ class LiveVADSegmentationWorker:
             )
 
         self.sample_rate = self.settings.sample_rate
-        self.frame_duration_ms = self.settings.frame_duration_ms
         self.frame_samples = self.settings.frame_samples
         # Offline merges when the gap *after* both pads is <= the merge limit.
         # Keep one open segment until the next speech frame cannot join it.

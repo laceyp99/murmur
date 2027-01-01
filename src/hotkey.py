@@ -3,7 +3,6 @@ Hotkey handling module for murmur.
 Manages global hotkey registration and callbacks.
 """
 
-import contextlib
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -34,19 +33,9 @@ def is_hotkey_valid(hotkey: str) -> bool:
 
 
 class HotkeyState(Enum):
-    """State of the hotkey system."""
-
     IDLE = "idle"
     RECORDING = "recording"
     PROCESSING = "processing"
-
-
-@dataclass
-class HotkeyEvent:
-    """Event data for hotkey callbacks."""
-
-    hotkey: str
-    state: HotkeyState
 
 
 class RecordingRequest:
@@ -316,7 +305,6 @@ class HotkeyManager:
             self._activate(None)
 
     def _on_hotkey_pressed(self, binding: _Binding | None = None) -> bool:
-        """Handle hotkey press event."""
         with self._lock:
             if self._stopped or self._changing or binding is not self._binding:
                 return True
@@ -382,26 +370,11 @@ class HotkeyManager:
             self._stopped = False
 
     def set_processing(self) -> None:
-        """Set state to processing."""
         with self._lock:
             self._set_state(HotkeyState.PROCESSING)
 
     def get_state(self) -> HotkeyState:
-        """Get the current state."""
         return self._state
 
     def is_registered(self) -> bool:
-        """Check if the hotkey is registered."""
         return self._binding is not None
-
-
-def wait_for_exit() -> None:
-    """
-    Block until the user presses Escape or Ctrl+C.
-
-    This is useful for keeping the main thread alive while
-    hotkeys are being processed in the background.
-    """
-    diagnostics.info("murmur is running. Press Escape or Ctrl+C to exit.")
-    with contextlib.suppress(KeyboardInterrupt):
-        keyboard.wait("escape")

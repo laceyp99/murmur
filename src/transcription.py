@@ -117,7 +117,7 @@ class Transcriber:
         self.config = config or get_config()
         self._model: whisper.Whisper | None = model
         self._model_name = model_name if model is not None else None
-        self._device: str = device or self._get_device()
+        self.device: str = device or self._get_device()
         self._llm_post_processor = llm_post_processor
         # Startup warmup and finalization can both build the processor.
         self._llm_post_processor_lock = Lock()
@@ -144,22 +144,14 @@ class Transcriber:
 
         diagnostics.info("Loading Whisper model.")
         model_name = self.config.model_name
-        self._model = whisper.load_model(model_name, device=self._device)
+        self._model = whisper.load_model(model_name, device=self.device)
         self._model_name = model_name
         diagnostics.info("Whisper model loaded successfully.")
 
     def transcribe(
         self, audio_data: AudioData, *, cancel_event: Event | None = None
     ) -> FinalTranscript:
-        """
-        Transcribe audio to text.
-
-        Args:
-            audio_data: AudioData containing the recorded audio.
-
-        Returns:
-            Final transcript with its cleanup details.
-        """
+        """Transcribe one recording and return the final text with cleanup details."""
         return self.transcribe_segments([audio_data], cancel_event=cancel_event).final
 
     def finalize_text(
@@ -366,7 +358,7 @@ class Transcriber:
             result = model.transcribe(
                 prepared_audio,
                 language=self.config.language,
-                fp16=(self._device == "cuda"),
+                fp16=(self.device == "cuda"),
                 task="transcribe",
             )
         except Exception:
@@ -376,7 +368,7 @@ class Transcriber:
                 code="whisper_failed",
                 category="error",
                 whisper_model=self._model_name,
-                device=self._device,
+                device=self.device,
             )
             raise
         emit_observation(
@@ -385,7 +377,7 @@ class Transcriber:
             code="whisper_completed",
             category="success",
             whisper_model=self._model_name,
-            device=self._device,
+            device=self.device,
         )
 
         raw_text = self._extract_accepted_whisper_text(result)
@@ -457,14 +449,11 @@ class Transcriber:
         if not text:
             return text
 
-        # Capitalize first letter
         text = text[0].upper() + text[1:] if len(text) > 1 else text.upper()
 
-        # Ensure ending punctuation
         if text and text[-1] not in ".!?":
             text += "."
 
-        # Fix common issues
         return self._fix_common_issues(text)
 
     def _join_segment_texts(self, segment_texts: Sequence[str]) -> str:
@@ -482,38 +471,8 @@ class Transcriber:
         return len(np.asarray(segment.audio).reshape(-1)) / segment.sample_rate
 
     def _fix_common_issues(self, text: str) -> str:
-        """Fix common transcription issues."""
-        # Fix multiple spaces
         text = re.sub(r"\s+", " ", text)
 
-        # Fix spacing around punctuation
         text = re.sub(r"\s+([.,!?;:])", r"\1", text)
 
         return text.strip()
-
-    def is_model_loaded(self) -> bool:
-        """Check if the model is loaded."""
-        return self._model is not None
-
-    def unload_model(self) -> None:
-        """Unload the model to free memory."""
-        self._model = None
-        self._model_name = None
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-
-    def get_device_info(self) -> dict:
-        """Get information about the current device."""
-        info = {
-            "device": self._device,
-            "model": self.config.model_name,
-            "model_loaded": self.is_model_loaded(),
-        }
-
-        if self._device == "cuda":
-            info["cuda_device"] = torch.cuda.get_device_name(0)
-            info["cuda_memory_allocated"] = (
-                f"{torch.cuda.memory_allocated() / 1024**2:.1f} MB"
-            )
-
-        return info

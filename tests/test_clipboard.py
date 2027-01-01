@@ -1,4 +1,4 @@
-from src.clipboard import ClipboardManager
+from src.clipboard import copy_to_clipboard
 
 
 def test_clipboard_copy_failure_stdout_omits_text_and_exception(monkeypatch, capsys):
@@ -6,9 +6,8 @@ def test_clipboard_copy_failure_stdout_omits_text_and_exception(monkeypatch, cap
         raise RuntimeError("private dictated text leaked in clipboard exception")
 
     monkeypatch.setattr("src.clipboard.pyperclip.copy", fail_copy)
-    manager = ClipboardManager()
 
-    assert manager.copy("private dictated text") is False
+    assert copy_to_clipboard("private dictated text") is False
 
     stdout = capsys.readouterr().out
     assert "Failed to copy to clipboard." in stdout

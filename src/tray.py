@@ -49,12 +49,10 @@ class TrayManager:
         if logo_path:
             try:
                 image = Image.open(logo_path)
-                # Resize for tray (usually 16x16 or 32x32, but Pillow handles scaling)
                 return image.resize((64, 64), Image.Resampling.LANCZOS)
             except Exception as e:
                 diagnostics.warning("Failed to load tray icon.", exception=e)
 
-        # Fallback: Create a simple colored square if no image found
         return Image.new("RGB", (64, 64), color=(73, 109, 137))
 
     def set_status(self, status: str) -> None:
@@ -75,7 +73,6 @@ class TrayManager:
             show_settings()
 
     def _on_exit(self, icon: Icon, item: MenuItem) -> None:
-        """Handle exit from tray menu."""
         if self.on_exit_callback:
             self.on_exit_callback()
         icon.stop()
@@ -175,7 +172,6 @@ class TrayManager:
             icon.stop()
 
     def stop(self) -> None:
-        """Stop the tray icon."""
         self._stop_requested.set()
         if self.icon:
             self.icon.stop()
