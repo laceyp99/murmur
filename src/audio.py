@@ -80,7 +80,6 @@ class AudioRecorder:
         self._audio_data = []
         self._lock = threading.RLock()
         self._stream: InputStream | None = None
-        self._recording_start: float | None = None
         self._block_callback: Callable[[np.ndarray], None] | None = None
         self._on_block_callback_error: Callable[[Exception], None] | None = None
         self._on_recording_limit: Callable[[float], None] | None = None
@@ -299,7 +298,6 @@ class AudioRecorder:
                     self._activation_time = float(self._stream.time)
             self._recording = not preparing
             self._audio_data = []
-            self._recording_start = time.time()
             self._last_progress = time.monotonic()
             self._trimmed_blocks = 0
             self._block_callback_failed = False
@@ -521,7 +519,6 @@ class AudioRecorder:
         with self._lock:
             self._recording = False
             self._audio_data = []
-            self._recording_start = None
 
         with input_backend.lock:
             tracked = self._stream is stream and stream is not None
@@ -701,12 +698,3 @@ class AudioRecorder:
             and recording_limit_duration is not None
         ):
             recording_limit_callback(recording_limit_duration)
-
-    def get_recording_duration(self) -> float:
-        """Get current recording duration in seconds."""
-        with self._lock:
-            if self._recording_start and self._recording:
-                return time.time() - self._recording_start
-            if self._audio_data:
-                return len(np.concatenate(self._audio_data)) / self.sample_rate
-            return 0.0

@@ -167,9 +167,6 @@ class DataLogger:
         with self._lock:
             self._enabled = enabled
 
-    def get_log_directory(self) -> Path:
-        return self.log_dir
-
     def purge_all(self) -> int:
         """Delete all logged training data and return the number of files removed.
 

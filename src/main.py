@@ -53,12 +53,10 @@ from .transcription_live import (
 )
 from .tray import TrayManager
 from .usage_stats import SessionCollector, get_usage_stats
-from .vad import (
-    LiveSpeechSegment,
-    LiveVADSegmentationWorker,
-    VADSettings,
-    WebRTCVADSegmenter,
-)
+from .vad_config import VADSettings
+from .vad_live import LiveVADSegmentationWorker
+from .vad_segmenter import WebRTCVADSegmenter
+from .vad_types import LiveSpeechSegment
 from .windows_identity import configure_windows_app_identity
 
 # Fixed, content-safe overlay messages; transcript text never reaches the overlay.
@@ -298,7 +296,7 @@ class MurmurApp:
 
         diagnostics.info("==================================================")
         diagnostics.info("murmur - Local Speech-to-Text")
-        device = self.transcriber.get_device_info()["device"]
+        device = self.transcriber.device
         if device in ("cpu", "cuda"):
             diagnostics.info("Transcription device", device=device)
         logging_enabled = self.logger.is_enabled()

@@ -3,14 +3,11 @@ import threading
 import numpy as np
 import pytest
 
-from src.vad import (
-    LiveVADSegmentationWorker,
-    VADSettings,
-    WebRTCVADSegmenter,
-    _SegmentBounds,
-    float32_to_pcm16,
-    generate_frames,
-)
+from src.vad_audio import float32_to_pcm16, generate_frames
+from src.vad_config import VADSettings
+from src.vad_live import LiveVADSegmentationWorker
+from src.vad_segmenter import WebRTCVADSegmenter
+from src.vad_types import _SegmentBounds
 
 
 def test_cancel_discards_queued_audio_and_skips_trailing_speech_flush():

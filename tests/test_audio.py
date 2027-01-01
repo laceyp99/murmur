@@ -661,7 +661,6 @@ def test_start_recording_rolls_back_when_stream_construction_fails(monkeypatch):
 
     assert recorder.is_recording() is False
     assert recorder._stream is None
-    assert recorder._recording_start is None
     assert recorder.stop_recording() is None
 
 
