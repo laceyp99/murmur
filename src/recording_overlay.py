@@ -543,15 +543,7 @@ class OverlayWindow:
         tip.update_idletasks()
         hwnd = _make_passive(tip)
         if hwnd is not None:
-            ctypes.windll.user32.SetWindowPos(
-                hwnd,
-                _HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_SHOWWINDOW,
-            )
+            _show_without_activation(hwnd)
         elif sys.platform != "win32":
             tip.deiconify()
         else:
@@ -646,15 +638,7 @@ class OverlayWindow:
             return
         # Tk's deiconify may activate the window; show it natively without focus.
         self._window.update_idletasks()
-        ctypes.windll.user32.SetWindowPos(
-            self._hwnd,
-            _HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_SHOWWINDOW,
-        )
+        _show_without_activation(self._hwnd)
 
     def _present(self, image: Image.Image) -> None:
         assert self._geometry is not None
@@ -697,6 +681,11 @@ def _primary_work_area(window: tk.Toplevel) -> tuple[int, int, int, int]:
             ):
                 return rect.left, rect.top, rect.right, rect.bottom
     return 0, 0, window.winfo_screenwidth(), window.winfo_screenheight()
+
+
+def _show_without_activation(hwnd: int) -> None:
+    flags = _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_SHOWWINDOW
+    ctypes.windll.user32.SetWindowPos(hwnd, _HWND_TOPMOST, 0, 0, 0, 0, flags)
 
 
 def _make_passive(window: tk.Toplevel) -> int | None:

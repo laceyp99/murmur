@@ -84,7 +84,6 @@ class AudioRecorder:
         self._on_block_callback_error: Callable[[Exception], None] | None = None
         self._on_recording_limit: Callable[[float], None] | None = None
         self._block_callback_failed = False
-        self._recording_limit_reached = False
         self._on_capture_error: Callable[[str], None] | None = None
         self._on_capture_start: Callable[[], None] | None = None
         self._capture_error_reported = False
@@ -301,7 +300,6 @@ class AudioRecorder:
             self._last_progress = time.monotonic()
             self._trimmed_blocks = 0
             self._block_callback_failed = False
-            self._recording_limit_reached = False
             self._capture_error_reported = False
             self._input_overflowed = False
 
@@ -636,7 +634,7 @@ class AudioRecorder:
             if not self._recording:
                 return
 
-            activation = getattr(self, "_activation_time", None)
+            activation = self._activation_time
             if activation is not None:
                 try:
                     adc_time = (
@@ -659,33 +657,15 @@ class AudioRecorder:
                 self._input_overflowed = True
 
             samples_recorded = sum(block.shape[0] for block in self._audio_data)
-            max_samples = getattr(self, "_max_recording_samples", None)
-            available_samples = (
-                indata.shape[0]
-                if max_samples is None
-                else max_samples - samples_recorded
-            )
-
-            if available_samples <= 0:
-                self._recording = False
-            else:
-                samples_to_append = min(indata.shape[0], available_samples)
-                audio_block = indata[:samples_to_append].copy()
+            remaining = self._max_recording_samples - samples_recorded
+            if remaining > 0:
+                audio_block = indata[:remaining].copy()
                 self._audio_data.append(audio_block)
                 self._last_progress = time.monotonic()
 
-                reached_limit = (
-                    max_samples is not None
-                    and samples_recorded + samples_to_append >= max_samples
-                )
-                if reached_limit:
-                    self._recording = False
-
-            if not self._recording and not getattr(
-                self, "_recording_limit_reached", False
-            ):
-                self._recording_limit_reached = True
-                recording_limit_callback = getattr(self, "_on_recording_limit", None)
+            if len(indata) >= remaining:
+                self._recording = False
+                recording_limit_callback = self._on_recording_limit
                 recording_limit_duration = self.max_recording_duration
 
             block_callback = self._block_callback
