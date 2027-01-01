@@ -112,7 +112,6 @@ def _valid_config_value(key: str, value: Any, *, ollama_enabled: bool) -> bool:
     return True
 
 
-# Global config instance
 _config_instance = None
 
 
@@ -228,8 +227,6 @@ def get_statistics_db_path() -> Path:
 
 
 class Config:
-    """Manages application configuration."""
-
     def __init__(self) -> None:
         self.config_dir = get_app_data_dir()
         self.config_file = self.config_dir / "config.json"
@@ -343,7 +340,6 @@ class Config:
         self._config.update(persisted)
 
     def get(self, key: str, default: Any = None) -> Any:
-        """Get a configuration value."""
         with self._lock:
             return self._config.get(key, default)
 
@@ -360,7 +356,6 @@ class Config:
             self._config = updated_config
 
     def get_all(self) -> dict[str, Any]:
-        """Get all configuration values."""
         with self._lock:
             return self._config.copy()
 
@@ -378,17 +373,14 @@ class Config:
 
     @property
     def hotkey(self) -> str:
-        """Get the hotkey setting."""
         return self.get("hotkey", "ctrl+shift+space").strip()
 
     @property
     def model_name(self) -> str:
-        """Get the model name setting."""
         return self.get("model", "small")
 
     @property
     def language(self) -> str | None:
-        """Get the language setting."""
         return self.get("language", None)
 
     @property
@@ -403,7 +395,6 @@ class Config:
 
     @property
     def sample_rate(self) -> int:
-        """Get the sample rate setting."""
         return self.get("sample_rate", 16000)
 
     @property
@@ -423,12 +414,10 @@ class Config:
 
     @property
     def start_with_windows(self) -> bool:
-        """Get the start with windows setting."""
         return self.get("start_with_windows", True)
 
     @property
     def pause_media_while_recording(self) -> bool:
-        """Get the pause media while recording setting."""
         return self.get("pause_media_while_recording", True)
 
     @property

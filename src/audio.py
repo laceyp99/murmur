@@ -265,7 +265,6 @@ class AudioRecorder:
             return action()
 
     def start_recording(self) -> None:
-        """Start recording audio."""
         with self._lifecycle_lock:
             callback = self._on_capture_start
             if callback is not None:
@@ -540,12 +539,7 @@ class AudioRecorder:
             return self._stop_recording()
 
     def _stop_recording(self) -> AudioData | None:
-        """
-        Stop recording and return the audio data.
-
-        Returns:
-            AudioData containing the recorded audio, or None if no data recorded
-        """
+        """Return the captured audio, or None if nothing was recorded."""
         with self._lock:
             if not self._recording and not self._audio_data:
                 return None
@@ -597,7 +591,6 @@ class AudioRecorder:
             )
 
     def is_recording(self) -> bool:
-        """Check if currently recording."""
         with self._lock:
             return self._recording
 
@@ -638,7 +631,6 @@ class AudioRecorder:
         time_info: _CallbackTime | None,
         status: CallbackFlags | None,
     ) -> None:
-        """Callback for audio stream."""
         audio_block: np.ndarray | None = None
         block_callback: Callable[[np.ndarray], None] | None = None
         recording_limit_callback: Callable[[float], None] | None = None

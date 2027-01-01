@@ -151,15 +151,7 @@ class Transcriber:
     def transcribe(
         self, audio_data: AudioData, *, cancel_event: Event | None = None
     ) -> FinalTranscript:
-        """
-        Transcribe audio to text.
-
-        Args:
-            audio_data: AudioData containing the recorded audio.
-
-        Returns:
-            Final transcript with its cleanup details.
-        """
+        """Transcribe one recording and return the final text with cleanup details."""
         return self.transcribe_segments([audio_data], cancel_event=cancel_event).final
 
     def finalize_text(
@@ -457,14 +449,11 @@ class Transcriber:
         if not text:
             return text
 
-        # Capitalize first letter
         text = text[0].upper() + text[1:] if len(text) > 1 else text.upper()
 
-        # Ensure ending punctuation
         if text and text[-1] not in ".!?":
             text += "."
 
-        # Fix common issues
         return self._fix_common_issues(text)
 
     def _join_segment_texts(self, segment_texts: Sequence[str]) -> str:
@@ -482,17 +471,13 @@ class Transcriber:
         return len(np.asarray(segment.audio).reshape(-1)) / segment.sample_rate
 
     def _fix_common_issues(self, text: str) -> str:
-        """Fix common transcription issues."""
-        # Fix multiple spaces
         text = re.sub(r"\s+", " ", text)
 
-        # Fix spacing around punctuation
         text = re.sub(r"\s+([.,!?;:])", r"\1", text)
 
         return text.strip()
 
     def is_model_loaded(self) -> bool:
-        """Check if the model is loaded."""
         return self._model is not None
 
     def unload_model(self) -> None:
@@ -503,7 +488,6 @@ class Transcriber:
             torch.cuda.empty_cache()
 
     def get_device_info(self) -> dict:
-        """Get information about the current device."""
         info = {
             "device": self._device,
             "model": self.config.model_name,

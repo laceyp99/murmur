@@ -1,7 +1,4 @@
-"""
-Clipboard module for murmur.
-Handles copying transcribed text to the system clipboard.
-"""
+"""Copy transcribed text to the system clipboard."""
 
 import pyperclip
 
@@ -9,20 +6,8 @@ from . import diagnostics
 
 
 class ClipboardManager:
-    """
-    Manages clipboard operations for copying transcribed text.
-    """
-
     def copy(self, text: str) -> bool:
-        """
-        Copy text to the system clipboard.
-
-        Args:
-            text: The text to copy to clipboard.
-
-        Returns:
-            True if successful, False otherwise.
-        """
+        """Return False for empty text or a failed clipboard write."""
         if not text:
             return False
 
@@ -34,7 +19,6 @@ class ClipboardManager:
             return False
 
     def get_current(self) -> str | None:
-        """Get the current clipboard content."""
         try:
             return pyperclip.paste()
         except Exception as exc:
@@ -42,7 +26,6 @@ class ClipboardManager:
             return None
 
     def clear(self) -> bool:
-        """Clear the clipboard."""
         try:
             pyperclip.copy("")
             return True
@@ -51,7 +34,6 @@ class ClipboardManager:
             return False
 
 
-# Global clipboard manager instance
 _clipboard_manager: ClipboardManager | None = None
 
 
@@ -64,13 +46,5 @@ def get_clipboard_manager() -> ClipboardManager:
 
 
 def copy_to_clipboard(text: str) -> bool:
-    """
-    Convenience function to copy text to clipboard.
-
-    Args:
-        text: The text to copy.
-
-    Returns:
-        True if successful, False otherwise.
-    """
+    """Return whether the shared clipboard manager copied the text."""
     return get_clipboard_manager().copy(text)

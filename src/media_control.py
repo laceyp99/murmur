@@ -37,12 +37,7 @@ class MediaController:
         self._loop_lock = threading.Lock()
 
     def is_available(self) -> bool:
-        """
-        Check if media control is available on this system.
-
-        Returns:
-            True if WinRT media control APIs are available, False otherwise.
-        """
+        """Check whether the Windows media control APIs are available."""
         if self._available is not None:
             return self._available
 
@@ -93,12 +88,6 @@ class MediaController:
             return None
 
     async def _is_media_playing_async(self) -> bool:
-        """
-        Async check if any media is currently playing.
-
-        Returns:
-            True if media is playing, False otherwise.
-        """
         from winrt.windows.media.control import (
             GlobalSystemMediaTransportControlsSessionManager as MediaManager,
         )
@@ -133,12 +122,6 @@ class MediaController:
             return False
 
     async def _pause_async(self) -> str | None:
-        """
-        Async pause the current media session.
-
-        Returns:
-            The paused session's source app id, or None if pause failed.
-        """
         from winrt.windows.media.control import (
             GlobalSystemMediaTransportControlsSessionManager as MediaManager,
         )
@@ -215,12 +198,7 @@ class MediaController:
             return False
 
     def is_media_playing(self) -> bool:
-        """
-        Check if any media is currently playing.
-
-        Returns:
-            True if media is playing, False otherwise or if unavailable.
-        """
+        """Return False if playback is stopped or media control is unavailable."""
         if not self.is_available():
             return False
 
@@ -232,12 +210,7 @@ class MediaController:
             return False
 
     def pause(self) -> str | None:
-        """
-        Pause the current media session.
-
-        Returns:
-            The paused session's source app id, or None if pause failed.
-        """
+        """Return the source app ID on pause, or None on failure."""
         if not self.is_available():
             return None
 
@@ -248,12 +221,7 @@ class MediaController:
             return None
 
     def play(self, source_id: str) -> bool:
-        """
-        Resume the session that pause() returned, without starting other apps.
-
-        Returns:
-            False if the resume request failed, True otherwise.
-        """
+        """Resume only the app from pause(). A missing session counts as success."""
         if not self.is_available():
             return False
 
@@ -265,7 +233,6 @@ class MediaController:
             return False
 
 
-# Global instance for convenience
 _media_controller: MediaController | None = None
 
 
