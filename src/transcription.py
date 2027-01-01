@@ -117,7 +117,7 @@ class Transcriber:
         self.config = config or get_config()
         self._model: whisper.Whisper | None = model
         self._model_name = model_name if model is not None else None
-        self._device: str = device or self._get_device()
+        self.device: str = device or self._get_device()
         self._llm_post_processor = llm_post_processor
         # Startup warmup and finalization can both build the processor.
         self._llm_post_processor_lock = Lock()
@@ -144,7 +144,7 @@ class Transcriber:
 
         diagnostics.info("Loading Whisper model.")
         model_name = self.config.model_name
-        self._model = whisper.load_model(model_name, device=self._device)
+        self._model = whisper.load_model(model_name, device=self.device)
         self._model_name = model_name
         diagnostics.info("Whisper model loaded successfully.")
 
@@ -358,7 +358,7 @@ class Transcriber:
             result = model.transcribe(
                 prepared_audio,
                 language=self.config.language,
-                fp16=(self._device == "cuda"),
+                fp16=(self.device == "cuda"),
                 task="transcribe",
             )
         except Exception:
@@ -368,7 +368,7 @@ class Transcriber:
                 code="whisper_failed",
                 category="error",
                 whisper_model=self._model_name,
-                device=self._device,
+                device=self.device,
             )
             raise
         emit_observation(
@@ -377,7 +377,7 @@ class Transcriber:
             code="whisper_completed",
             category="success",
             whisper_model=self._model_name,
-            device=self._device,
+            device=self.device,
         )
 
         raw_text = self._extract_accepted_whisper_text(result)
@@ -476,28 +476,3 @@ class Transcriber:
         text = re.sub(r"\s+([.,!?;:])", r"\1", text)
 
         return text.strip()
-
-    def is_model_loaded(self) -> bool:
-        return self._model is not None
-
-    def unload_model(self) -> None:
-        """Unload the model to free memory."""
-        self._model = None
-        self._model_name = None
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-
-    def get_device_info(self) -> dict:
-        info = {
-            "device": self._device,
-            "model": self.config.model_name,
-            "model_loaded": self.is_model_loaded(),
-        }
-
-        if self._device == "cuda":
-            info["cuda_device"] = torch.cuda.get_device_name(0)
-            info["cuda_memory_allocated"] = (
-                f"{torch.cuda.memory_allocated() / 1024**2:.1f} MB"
-            )
-
-        return info

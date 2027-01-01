@@ -43,11 +43,6 @@ class WebRTCVADSegmenter:
         self.vad_sample_rate = self.settings.vad_sample_rate
         self.frame_duration_ms = self.settings.frame_duration_ms
         self.aggressiveness = self.settings.aggressiveness
-        self.start_padding_ms = self.settings.start_padding_ms
-        self.end_padding_ms = self.settings.end_padding_ms
-        self.silence_duration_ms = self.settings.silence_duration_ms
-        self.min_segment_duration_ms = self.settings.min_segment_duration_ms
-        self.merge_gap_ms = self.settings.merge_gap_ms
         self.frame_samples = self.settings.frame_samples
         self.start_padding_samples = self.settings.start_padding_samples
         self.end_padding_samples = self.settings.end_padding_samples

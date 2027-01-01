@@ -99,8 +99,7 @@ class FakeTranscriber:
         self.warm_llm_post_processor_calls += 1
         return True
 
-    def get_device_info(self):
-        return {"device": "cpu"}
+    device = "cpu"
 
 
 class FakeConfig:

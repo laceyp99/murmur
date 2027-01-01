@@ -79,14 +79,6 @@ class VADSettings:
     def start_padding_frames(self) -> int:
         return ceil(self.start_padding_ms / self.frame_duration_ms)
 
-    @property
-    def end_padding_frames(self) -> int:
-        return ceil(self.end_padding_ms / self.frame_duration_ms)
-
-    @property
-    def silence_close_frames(self) -> int:
-        return max(1, ceil(self.silence_duration_ms / self.frame_duration_ms))
-
     @classmethod
     def from_app_config(cls, config: Any, sample_rate: int) -> VADSettings:
         """Build runtime VAD settings from the application config."""
