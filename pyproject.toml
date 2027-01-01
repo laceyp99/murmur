@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=84.2.1", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -31,11 +31,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0.0",
-    "ruff==0.16.2",
-    "ty==0.0.104",
+    "ruff==0.17.8",
+    "ty==1.5.0",
 ]
 packaging = [
-    "pyinstaller==6.22.2",
+    "pyinstaller==6.22.3",
 ]
 
 [dependency-groups]
@@ -46,8 +46,8 @@ cpu = ["torch==2.13.0"]
 cu126 = ["torch==2.13.0"]
 docs = [
     "mkdocs==1.6.1",
-    "mkdocs-material==9.7.7",
-    "pymdown-extensions==12.1",
+    "mkdocs-material==9.8.3",
+    "pymdown-extensions==14.1",
 ]
 
 [tool.uv]
@@ -61,7 +61,10 @@ default-groups = ["cpu"]
 conflicts = [[{ group = "cpu" }, { group = "cu126" }]]
 # Holds torch at the group version even when no torch group is selected, so
 # uv.lock never carries a second, unreviewed torch release.
-constraint-dependencies = ["torch==2.13.0"]
+# numba (used by openai-whisper) does not support numpy 2.6 yet, and without
+# this cap uv picks an ancient numba that cannot install on Python 3.12. Remove
+# the cap once a numba release allows numpy 2.6.
+constraint-dependencies = ["torch==2.13.0", "numpy<2.6"]
 
 [tool.uv.sources]
 torch = [
