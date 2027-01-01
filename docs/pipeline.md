@@ -265,7 +265,7 @@ late event from an older session or an earlier stage changes nothing.
 stateDiagram-v2
     [*] --> Preparing: hotkey press accepted
     Preparing --> Recording: capture committed
-    Preparing --> Finalizing: microphone error before the cue
+    Preparing --> Finalizing: stopped before the cue
     Preparing --> Failed: microphone did not open
     Preparing --> Done: start abandoned
     Preparing --> Cancelling: cancel or Exit

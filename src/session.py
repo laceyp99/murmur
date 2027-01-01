@@ -41,7 +41,7 @@ class Stage(enum.Enum):
 
 _CAPTURING = frozenset({Stage.PREPARING, Stage.RECORDING})
 _NEXT_STAGES: dict[Stage, frozenset[Stage]] = {
-    # A microphone error can end capture before the recording cue is shown.
+    # Any stop path can claim the gap between capture starting and its cue.
     Stage.PREPARING: frozenset(
         {
             Stage.RECORDING,
@@ -51,7 +51,7 @@ _NEXT_STAGES: dict[Stage, frozenset[Stage]] = {
             Stage.FAILED,
         }
     ),
-    Stage.RECORDING: frozenset({Stage.FINALIZING, Stage.CANCELLING, Stage.DONE}),
+    Stage.RECORDING: frozenset({Stage.FINALIZING, Stage.CANCELLING}),
     Stage.FINALIZING: frozenset({Stage.CANCELLING, Stage.DELIVERING, Stage.DONE}),
     Stage.CANCELLING: frozenset({Stage.DONE}),
     Stage.DELIVERING: frozenset({Stage.DONE}),

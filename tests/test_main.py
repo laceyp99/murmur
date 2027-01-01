@@ -804,7 +804,6 @@ def test_finalize_recording_uses_live_transcript_before_offline_fallback(
     # Readiness belongs to the stop owner after finalization and worker teardown.
     assert app.tray.statuses == []
     assert app.hotkey_manager.idle_calls == 0
-    assert app.hotkey_manager.idle_calls == 0
 
 
 def test_complete_transcription_stdout_omits_transcript_on_success(
@@ -1201,6 +1200,15 @@ def test_capture_error_reports_early_end_and_uses_stop_flow_once(capsys):
     assert capsys.readouterr().out.count("finalizing captured audio") == 1
 
 
+def test_microphone_error_stays_in_the_tray_until_ready(monkeypatch):
+    app = make_stop_app(make_audio_data())
+    monkeypatch.setattr(main_module, "copy_to_clipboard", lambda text: True)
+
+    app._on_capture_error("Microphone disconnected", session=app._session)
+
+    assert app.tray.statuses == ["Microphone error", "Ready"]
+
+
 def test_late_capture_error_does_not_strand_hotkey_after_manual_stop():
     app = make_app(segmenter=None, transcriber=FakeTranscriber())
     app.hotkey_manager = FakeHotkeyManager()
@@ -1363,6 +1371,23 @@ def test_abandoned_startup_rejects_late_capture_error(monkeypatch):
     # Nothing claimed the attempt, so backing out must release the hotkey itself.
     assert app.hotkey_manager.idle_calls == 1
     assert app.tray.statuses == ["Preparing...", "Ready"]
+
+
+def test_aborted_startup_stays_locked_until_its_cancel_finishes(monkeypatch):
+    app = make_startup_app(monkeypatch)
+    finish_stop = app._finish_recording_stop
+    # Hold the cancel's cleanup, as if its thread were waiting for startup.
+    monkeypatch.setattr(app, "_finish_recording_stop", lambda: None)
+    app.recorder.start_recording = lambda: app._on_recording_cancel(app._session.id)
+
+    app._on_recording_start(RecordingRequest())
+
+    # Unlocking here would let that cleanup stop the next recording.
+    assert app._session.stage is Stage.CANCELLING
+    assert app.hotkey_manager.idle_calls == 0
+    finish_stop()
+    assert app._session.stage is Stage.DONE
+    assert app.hotkey_manager.idle_calls == 1
 
 
 def test_mic_error_between_commit_and_cue_suppresses_recording_cue(
@@ -2272,6 +2297,7 @@ def test_rejected_move_changes_no_surface(overlay_calls):
     replaced = Session(6, committed_request())
 
     assert not app._move_session(replaced, Stage.FINALIZING)
+    app._session.advance(Stage.FINALIZING)
     app._session.advance(Stage.DONE)
     assert not app._move_session(app._session, Stage.CANCELLING)
 
