@@ -7,6 +7,8 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.29] - 2027-01-01
+
 ### Changed
 
 - The pill switches to `Transcribing` as soon as you stop, together with the tray status.
