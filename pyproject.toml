@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 dependencies = [
     "torch>=2.0.0",
     "openai-whisper>=20231117",
-    "numpy>=2.6.0",
+    "numpy>=1.24.0",
     "sounddevice>=0.4.6",
     "webrtcvad-wheels>=2.0.14",
     "keyboard>=0.13.5",
@@ -61,7 +61,10 @@ default-groups = ["cpu"]
 conflicts = [[{ group = "cpu" }, { group = "cu126" }]]
 # Holds torch at the group version even when no torch group is selected, so
 # uv.lock never carries a second, unreviewed torch release.
-constraint-dependencies = ["torch==2.13.0"]
+# numba (used by openai-whisper) does not support numpy 2.6 yet, and without
+# this cap uv picks an ancient numba that cannot install on Python 3.12. Remove
+# the cap once a numba release allows numpy 2.6.
+constraint-dependencies = ["torch==2.13.0", "numpy<2.6"]
 
 [tool.uv.sources]
 torch = [
