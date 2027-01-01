@@ -55,8 +55,8 @@ flowchart LR
     LiveWhisper --> Accumulator["TranscriptAccumulator"]
 
     HotkeyStop["Second press after capture starts"] --> AppStop["MurmurApp._on_recording_stop"]
-    AppStop --> StopRecorder["Stop recorder and return AudioData"]
-    StopRecorder --> OverlayProcessing["Show spinner and Transcribing"]
+    AppStop --> OverlayProcessing["Claim the stop; lock hotkey,<br/>show spinner and Transcribing"]
+    OverlayProcessing --> StopRecorder["Stop recorder and return AudioData"]
     StopRecorder --> StopLive["Stop and drain live workers"]
     StopLive --> LiveDecision{"Live path healthy and non-empty?"}
     Accumulator --> LiveDecision
@@ -254,6 +254,46 @@ The recorder's full buffer is held in memory until finalization. It is not saved
 to disk unless opt-in training-data logging is enabled and non-empty final text
 is produced.
 
+### Session stages
+
+Each dictation has one stage, stored on `Session`. `MurmurApp._move_session` is
+the only code that changes it, and the same step updates the tray status, the
+hotkey lock, and the pill, so they cannot disagree. Stages only move forward: a
+late event from an older session or an earlier stage changes nothing.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Preparing: hotkey press accepted
+    Preparing --> Recording: capture committed
+    Preparing --> Finalizing: microphone error before the cue
+    Preparing --> Failed: microphone did not open
+    Preparing --> Done: start abandoned
+    Preparing --> Cancelling: cancel or Exit
+    Recording --> Finalizing: hotkey, duration limit, or microphone error
+    Recording --> Cancelling: cancel or Exit
+    Finalizing --> Delivering: text ready
+    Finalizing --> Cancelling: cancel or Exit
+    Finalizing --> Done: no audio or an error
+    Cancelling --> Done: workers finished
+    Delivering --> Done: result reported
+    Done --> [*]
+    Failed --> [*]
+```
+
+| Stage | Tray status | Hotkey | Pill |
+| --- | --- | --- | --- |
+| Preparing | `Preparing...` | Press cancels | None |
+| Recording | `Recording...` | Press stops | Timer and loudness bars |
+| Finalizing | `Finalizing...`, or `Microphone error` if the microphone stopped | Locked | `Transcribing` |
+| Cancelling | `Cancelled` | Locked | `Cancelled`, if capture had started |
+| Delivering | Unchanged | Locked | Unchanged until the result |
+| Done | `Ready` | Ready | Result or `Cancelled` fades out |
+| Failed | `Error` | Ready | `Couldn't start recording` |
+
+`session_view` in `src/session.py` holds this table. Messages that do not change
+the stage go to the pill alone: `Cleaning up`, the result, and copy recovery,
+which can outlive the session. After Exit, no stage updates any of them.
+
 ### Recording overlay
 
 A small dark pill above the primary display's taskbar mirrors each session.
@@ -274,7 +314,7 @@ down to `1s`). The pill keeps one width for the whole recording.
 | --- | --- |
 | Preparing, or preparation cancelled before capture commits | No recording pill |
 | Capture started and committed before cancellation | Recording timer, scrolling loudness bars, and X |
-| Capture stopped by hotkey or maximum duration | Loading spinner, `Transcribing`, and X |
+| Capture stopped by hotkey, maximum duration, or a microphone error | Loading spinner, `Transcribing`, and X |
 | Optional Ollama cleanup request starts | Same pill with `Cleaning up`; skipped when cleanup is off or unavailable |
 | User cancels before delivery | `Cancelled`, visible until workers finish and for at least 1 second |
 | Exit | Overlay closes; no late recording or result feedback |
@@ -367,6 +407,7 @@ so they can delay process exit.
 | Stage | Primary code | Notes |
 | --- | --- | --- |
 | Hotkey orchestration | [`src/main.py`](https://github.com/laceyp99/murmur/blob/main/src/main.py) | Starts and stops capture, workers, finalization, and fallback. |
+| Session stages | [`src/session.py`](https://github.com/laceyp99/murmur/blob/main/src/session.py) | Allowed stage moves and what each stage shows in the tray, hotkey, and pill. |
 | Audio capture | [`src/audio.py`](https://github.com/laceyp99/murmur/blob/main/src/audio.py) | Owns stream callback, full audio buffer, max duration stop. |
 | Live VAD | [`src/vad_live.py`](https://github.com/laceyp99/murmur/blob/main/src/vad_live.py) | Converts blocks into frames and emits sealed speech segments. |
 | Offline VAD | [`src/vad_segmenter.py`](https://github.com/laceyp99/murmur/blob/main/src/vad_segmenter.py) | Segments full clips during fallback or non-live processing. |
