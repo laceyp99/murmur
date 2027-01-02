@@ -7,6 +7,17 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.29] - 2027-01-01
+
+### Changed
+
+- The pill switches to `Transcribing` as soon as you stop, together with the tray status.
+
+### Fixed
+
+- **Restart to update** in the tray menu is available again as soon as a dictation finishes.
+- When the microphone disconnects mid-recording, the tray status reads `Microphone error` until the dictation finishes instead of changing straight to `Finalizing...`.
+
 ## [0.2.28] - 2026-12-31
 
 ### Fixed
