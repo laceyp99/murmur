@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.30] - 2027-01-01
+
+### Changed
+
+- Murmur now joins short phrases into segments of about 10 seconds before transcribing them, so Whisper makes fewer mistakes around pauses. Pausing for 3 seconds or stopping sends the waiting audio right away.
+
 ## [0.2.29] - 2027-01-01
 
 ### Changed

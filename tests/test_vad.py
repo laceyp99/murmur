@@ -397,6 +397,67 @@ def test_live_and_offline_agree_on_padded_pause(settings, gap_frames, count):
         np.testing.assert_array_equal(actual.audio, expected.audio)
 
 
+@pytest.mark.parametrize(
+    ("runs", "expected_ms"),
+    [
+        # Phrases are (speech frames, silence frames) of 20 ms each.
+        # Group until the span reaches 2 s, then flush the rest at stop.
+        ([(50, 30), (50, 30), (25, 30)], [(0, 2820), (3068, 3920)]),
+        # A pause just under the limit joins. One at the limit does not.
+        ([(25, 49), (25, 30)], [(0, 2200)]),
+        ([(25, 50), (25, 30)], [(0, 720), (1368, 2220)]),
+        # A short blip cannot start, extend, or keep open a group.
+        ([(1, 30), (25, 30)], [(488, 1340)]),
+        ([(25, 30), (1, 30), (25, 30)], [(0, 720), (1588, 2440)]),
+    ],
+)
+def test_live_and_offline_group_phrases_identically(runs, expected_ms):
+    settings = VADSettings(
+        silence_duration_ms=400,
+        min_segment_duration_ms=400,
+        group_duration_ms=2000,
+        group_max_pause_ms=1000,
+    )
+    flags = [
+        flag for speech, silence in runs for flag in [True] * speech + [False] * silence
+    ]
+    audio = np.linspace(-1, 1, len(flags) * settings.frame_samples, dtype=np.float32)
+    offline = WebRTCVADSegmenter(settings, vad=FakeVad(flags)).segment_audio(audio)
+    live = []
+    worker = LiveVADSegmentationWorker(
+        settings, on_segment=live.append, vad=FakeVad(flags)
+    )
+    worker.start()
+    for block in np.array_split(audio, 7):
+        worker.submit_audio_block(block)
+    worker.stop()
+
+    for segments in (live, offline):
+        assert [
+            (segment.start_sample / 16, segment.end_sample / 16) for segment in segments
+        ] == expected_ms
+        for segment in segments:
+            np.testing.assert_array_equal(
+                segment.audio, audio[segment.start_sample : segment.end_sample]
+            )
+
+
+def test_live_long_pause_sends_short_group_before_stop():
+    emitted_at = []
+    flags = [True] * 25 + [False] * 100
+    worker = LiveVADSegmentationWorker(
+        group_duration_ms=10_000,
+        group_max_pause_ms=1000,
+        vad=FakeVad(flags),
+        on_segment=lambda segment: emitted_at.append(worker.processed_samples),
+    )
+    worker.start()
+    worker.submit_audio_block(np.ones(len(flags) * 320, dtype=np.float32))
+    worker.stop()
+
+    assert emitted_at == [1500 * 16]
+
+
 @pytest.mark.parametrize(("pause_frames", "expected_ms"), [(19, 380), (30, 400)])
 def test_live_emits_at_stop_or_first_unmergeable_frame(pause_frames, expected_ms):
     flags = [True] * 25 + [False] * pause_frames

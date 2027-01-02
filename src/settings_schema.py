@@ -138,7 +138,7 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         max_value=800,
         step=10,
         unit="ms",
-        help_text="Increase this to protect word edges. More audio can delay live transcription.",
+        help_text="Increase this if the starts or ends of words are cut off.",
         restart_required=True,
     ),
     SettingMetadata(

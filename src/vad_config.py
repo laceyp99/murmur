@@ -7,6 +7,11 @@ from typing import Any
 SUPPORTED_VAD_SAMPLE_RATES = (8000, 16000, 32000, 48000)
 DEFAULT_VAD_SAMPLE_RATE = 16000
 
+# Whisper makes more mistakes on clips of a second or two, so the app joins
+# phrases until they span this long. A long pause sends a shorter group early.
+APP_GROUP_DURATION_MS = 10_000
+APP_GROUP_MAX_PAUSE_MS = 3_000
+
 
 @dataclass(frozen=True)
 class VADSettings:
@@ -20,6 +25,8 @@ class VADSettings:
     silence_duration_ms: int = 320
     min_segment_duration_ms: int = 220
     merge_gap_ms: int = 40
+    group_duration_ms: int = 0  # 0 emits every phrase separately.
+    group_max_pause_ms: int = 0
 
     def __post_init__(self) -> None:
         if self.sample_rate <= 0:
@@ -35,6 +42,8 @@ class VADSettings:
             "silence_duration_ms": self.silence_duration_ms,
             "min_segment_duration_ms": self.min_segment_duration_ms,
             "merge_gap_ms": self.merge_gap_ms,
+            "group_duration_ms": self.group_duration_ms,
+            "group_max_pause_ms": self.group_max_pause_ms,
         }
         for name, value in timing_values.items():
             if value < 0:
@@ -76,6 +85,14 @@ class VADSettings:
         return int(self.vad_sample_rate * self.merge_gap_ms / 1000)
 
     @property
+    def group_samples(self) -> int:
+        return int(self.sample_rate * self.group_duration_ms / 1000)
+
+    @property
+    def group_max_pause_samples(self) -> int:
+        return int(self.sample_rate * self.group_max_pause_ms / 1000)
+
+    @property
     def start_padding_frames(self) -> int:
         return ceil(self.start_padding_ms / self.frame_duration_ms)
 
@@ -91,4 +108,6 @@ class VADSettings:
             start_padding_ms=start_padding_ms,
             end_padding_ms=end_padding_ms,
             silence_duration_ms=config.vad_silence_duration_ms,
+            group_duration_ms=APP_GROUP_DURATION_MS,
+            group_max_pause_ms=APP_GROUP_MAX_PAUSE_MS,
         )

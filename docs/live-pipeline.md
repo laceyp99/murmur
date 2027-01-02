@@ -41,6 +41,7 @@ sequenceDiagram
     loop Live VAD worker
         LiveVAD->>LiveVAD: split blocks into 20 ms frames
         LiveVAD->>LiveVAD: track speech, silence, padding, merge gap
+        LiveVAD->>LiveVAD: group phrases to about 10 s
         LiveVAD-->>App: on_segment(LiveSpeechSegment)
         App->>LiveWhisper: submit_segment(segment)
     end
@@ -99,7 +100,8 @@ The live VAD worker owns:
 - Start padding through a pre-speech frame buffer.
 - Silence counting to decide when speech is sealed.
 - End padding and min segment duration filtering.
-- Merge-gap handling before emitting a segment.
+- Merge-gap handling between phrases.
+- [Grouping phrases](vad-segmentation.md#phrase-grouping) before emitting a segment.
 
 ### Live Transcription Worker
 
