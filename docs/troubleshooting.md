@@ -54,10 +54,10 @@ the stop hotkey. The remaining delay is usually the last queued segment and
 those finalization steps. Pressing stop sends the remaining audio for
 transcription immediately, without waiting for more silence.
 
-In **Settings > Speech Detection**, **Pause between phrases** sets a minimum.
-If lowering it makes no difference, Murmur may still need more silence to
-keep the extra audio around each phrase. Reducing **Extra audio around
-speech** can shorten that wait, but may clip the starts or ends of words.
+Murmur [groups phrases](vad-segmentation.md#phrase-grouping) before transcribing
+them, so lowering **Pause between phrases** or **Extra audio around speech** in
+**Settings > Speech Detection** has little effect on this wait. Reducing the
+extra audio may also clip the starts or ends of words.
 
 ### Ollama warmup or cleanup failed
 

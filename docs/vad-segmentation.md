@@ -39,8 +39,8 @@ The VAD timing model starts with `VADSettings`. In normal app runtime,
 | `aggressiveness` | 1 | `vad_aggressiveness` = 1 | WebRTC speech detection strictness, shown in Settings as **Ignore background noise**. |
 | `start_padding_ms` | 132 | derived from `vad_padding_ms` | Audio kept before detected speech starts. |
 | `end_padding_ms` | 220 | `vad_padding_ms` = 220 | Audio kept after detected speech ends, shown in Settings as **Extra audio around speech**. |
-| `silence_duration_ms` | 320 | `vad_silence_duration_ms` = 400 | Silence needed before closing a segment, shown in Settings as **Pause between phrases**. |
-| `min_segment_duration_ms` | 220 | 220 | Shorter segments are discarded. |
+| `silence_duration_ms` | 320 | `vad_silence_duration_ms` = 400 | Silence needed before ending a phrase, shown in Settings as **Pause between phrases**. |
+| `min_segment_duration_ms` | 220 | 220 | Shorter phrases are discarded, unless they fall inside a group. |
 | `merge_gap_ms` | 40 | 40 | Merge phrases when the gap remaining after padding is at most this long. |
 | `group_duration_ms` | 0 (off) | 10000 | Join phrases until they span at least this long, including the pauses between them. |
 | `group_max_pause_ms` | 0 | 3000 | Send a shorter group once a pause reaches this length. |
