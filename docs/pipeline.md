@@ -205,8 +205,9 @@ running after exit.
 
 `LiveVADSegmentationWorker` receives recorder blocks through a queue. It splits
 them into fixed-duration frames, runs WebRTC VAD, tracks speech and silence, and
-emits complete `LiveSpeechSegment` objects only when speech has been sealed by
-enough trailing silence.
+joins neighboring phrases into `LiveSpeechSegment` objects of about 10 seconds.
+A long pause or stopping sends a shorter segment. See
+[Phrase Grouping](vad-segmentation.md#phrase-grouping).
 
 ### Live Transcription
 

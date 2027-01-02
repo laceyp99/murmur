@@ -70,7 +70,10 @@ class LiveVADSegmentationWorker:
         )
         self._current_audio: list[np.ndarray] = []
         self._segment_start = 0
+        self._phrase_start: int | None = None
         self._last_speech_end = 0
+        # End of the last phrase accepted into the open segment, before padding.
+        self._accepted_speech_end: int | None = None
 
     def start(self) -> None:
         """Start the background segmentation worker."""
@@ -171,8 +174,10 @@ class LiveVADSegmentationWorker:
             self._pending_block = np.array([], dtype=np.float32)
             self._process_frame(frame)
 
-        if self._current_audio:
-            self._seal_current_segment()
+        if self._phrase_start is not None:
+            self._close_phrase(self._phrase_start)
+        if self._accepted_speech_end is not None:
+            self._seal_segment(self._accepted_speech_end)
 
     def _process_block(self, audio_block: np.ndarray) -> None:
         if audio_block.size == 0:
@@ -208,10 +213,12 @@ class LiveVADSegmentationWorker:
         is_speech = self._vad.is_speech(frame.pcm16, self.sample_rate)
 
         if is_speech:
-            if not self._current_audio:
-                self._segment_start = max(
+            if self._phrase_start is None:
+                self._phrase_start = max(
                     0, frame.start_sample - self.settings.start_padding_samples
                 )
+            if not self._current_audio:
+                self._segment_start = self._phrase_start
                 for leading in self._pre_speech_frames:
                     offset = max(0, self._segment_start - leading.start_sample)
                     self._current_audio.append(leading.audio[offset:])
@@ -223,18 +230,41 @@ class LiveVADSegmentationWorker:
                 return
 
         self._current_audio.append(frame.audio)
-        if frame.end_sample - self._last_speech_end >= self._split_silence_samples:
-            self._seal_current_segment()
+        if self._phrase_start is not None:
+            if frame.end_sample - self._last_speech_end < self._split_silence_samples:
+                return
+            self._close_phrase(self._phrase_start)
 
-    def _seal_current_segment(self) -> None:
-        end = min(
-            self._processed_samples,
-            self._last_speech_end + self.settings.end_padding_samples,
+        speech_end = self._accepted_speech_end
+        if speech_end is not None and (
+            self._padded_end(speech_end) - self._segment_start
+            >= self.settings.group_samples
+            or frame.end_sample - speech_end >= self.settings.group_max_pause_samples
+        ):
+            self._seal_segment(speech_end)
+
+    def _padded_end(self, speech_end: int) -> int:
+        return min(
+            self._processed_samples, speech_end + self.settings.end_padding_samples
         )
+
+    def _close_phrase(self, phrase_start: int) -> None:
+        """Accept the finished phrase into the open segment unless it is too short."""
+        self._phrase_start = None
+        length = self._padded_end(self._last_speech_end) - phrase_start
+        if length >= self.settings.min_segment_samples:
+            self._accepted_speech_end = self._last_speech_end
+        elif self._accepted_speech_end is None:
+            self._current_audio = []
+
+    def _seal_segment(self, speech_end: int) -> None:
+        """Emit the open segment, ending after its last accepted phrase."""
+        end = self._padded_end(speech_end)
         length = end - self._segment_start
         audio = self._current_audio
         self._current_audio = []
-        if length < self.settings.min_segment_samples or self._cancelled.is_set():
+        self._accepted_speech_end = None
+        if self._cancelled.is_set():
             return
 
         segment = LiveSpeechSegment(
@@ -291,6 +321,8 @@ class LiveVADSegmentationWorker:
         self._pending_block = np.array([], dtype=np.float32)
         self._pre_speech_frames.clear()
         self._current_audio.clear()
+        self._phrase_start = None
+        self._accepted_speech_end = None
 
     def _discard_queued_audio_blocks(self) -> None:
         while True:

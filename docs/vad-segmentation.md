@@ -42,9 +42,28 @@ The VAD timing model starts with `VADSettings`. In normal app runtime,
 | `silence_duration_ms` | 320 | `vad_silence_duration_ms` = 400 | Silence needed before closing a segment, shown in Settings as **Pause between phrases**. |
 | `min_segment_duration_ms` | 220 | 220 | Shorter segments are discarded. |
 | `merge_gap_ms` | 40 | 40 | Merge phrases when the gap remaining after padding is at most this long. |
+| `group_duration_ms` | 0 (off) | 10000 | Join phrases until they span at least this long, including the pauses between them. |
+| `group_max_pause_ms` | 0 | 3000 | Send a shorter group once a pause reaches this length. |
 
 **Extra audio around speech** controls how much audio Murmur keeps on both
 sides of each phrase. It keeps a little more at the end than at the start.
+
+## Phrase Grouping
+
+Whisper makes more mistakes on clips that last only a second or two. Murmur
+therefore finds phrases first, then joins neighboring phrases into one segment
+before transcription. The audio between them is kept.
+
+A group is sent to Whisper when the first of these happens:
+
+- It spans at least 10 seconds when a phrase ends. Murmur never cuts a phrase to
+  hit 10 seconds, so groups can be longer.
+- You pause for 3 seconds. This keeps long silences out of the audio given to
+  Whisper.
+- You stop recording.
+
+For example, phrases lasting 4, 3, and 5 seconds with short pauses become one
+segment. Live and offline segmentation group phrases the same way.
 
 ## Segment State Machine
 
@@ -57,11 +76,13 @@ stateDiagram-v2
     InSpeech --> CountingSilence: silence frame
     CountingSilence --> InSpeech: speech frame resets silence run
     CountingSilence --> CountingSilence: too early to split
-    CountingSilence --> SealSegment: silence threshold reached and merge impossible
-    InSpeech --> SealSegment: recording stopped
-    CountingSilence --> SealSegment: recording stopped
-    SealSegment --> WaitingForSpeech: padded segment too short
-    SealSegment --> EmitSegment: padded segment meets minimum duration
+    CountingSilence --> ClosePhrase: silence threshold reached and merge impossible
+    InSpeech --> ClosePhrase: recording stopped
+    CountingSilence --> ClosePhrase: recording stopped
+    ClosePhrase --> WaitingForSpeech: no group and padded phrase too short
+    ClosePhrase --> GroupOpen: phrase accepted or group already open
+    GroupOpen --> InSpeech: speech frame detected
+    GroupOpen --> EmitSegment: 10 s spanned, 3 s pause, or recording stopped
     EmitSegment --> WaitingForSpeech
 ```
 
@@ -82,14 +103,17 @@ flowchart TB
     ProcessFrame --> PreSpeech["Keep recent silence for start padding"]
     PreSpeech --> CurrentAudio["Open segment"]
     ProcessFrame --> CurrentAudio
-    CurrentAudio -->|split or stop| Seal["_seal_current_segment"]
-    Seal -->|long enough| Callback["on_segment(LiveSpeechSegment)"]
+    CurrentAudio -->|split or stop| Close["_close_phrase"]
+    Close -->|group needs more audio| CurrentAudio
+    Close -->|group ready| Seal["_seal_segment"]
+    CurrentAudio -->|long pause| Seal
+    Seal --> Callback["on_segment(LiveSpeechSegment)"]
 ```
 
 Live and offline detection both account for the extra audio around each
 phrase when deciding where to split. A brief pause can keep two phrases
-together. A longer pause lets Whisper start transcribing the completed
-phrase while you continue recording.
+together. A longer pause completes the phrase and adds it to the current
+[group](#phrase-grouping), which Whisper transcribes while you continue recording.
 
 When you stop, Murmur sends the remaining audio to Whisper immediately.
 It does not wait for more silence.
@@ -109,7 +133,8 @@ flowchart LR
     Frames --> Detect["_detect_segments"]
     Detect --> Merge["_merge_segments"]
     Merge --> Map["Map bounds back to original sample rate"]
-    Map --> Output["SpeechSegment list"]
+    Map --> Group["_group_segments"]
+    Group --> Output["SpeechSegment list"]
 ```
 
 Offline VAD can resample unsupported source rates for analysis and then map

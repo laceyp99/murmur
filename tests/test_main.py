@@ -375,6 +375,8 @@ def test_get_segmenter_builds_from_vad_config(monkeypatch):
         start_padding_ms=330,
         end_padding_ms=550,
         silence_duration_ms=650,
+        group_duration_ms=10_000,
+        group_max_pause_ms=3_000,
     )
 
 

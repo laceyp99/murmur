@@ -53,7 +53,7 @@ class WebRTCVADSegmenter:
         self._vad = vad or _create_vad(self.aggressiveness)
 
     def segment_audio(self, audio: np.ndarray) -> list[SpeechSegment]:
-        """Return merged speech segments extracted from the provided audio."""
+        """Return grouped speech segments extracted from the provided audio."""
         mono_audio = np.asarray(audio, dtype=np.float32).reshape(-1)
         if mono_audio.size == 0:
             return []
@@ -71,6 +71,15 @@ class WebRTCVADSegmenter:
                 output_segments, total_samples=mono_audio.size
             )
 
+        output_segments = self._group_segments(
+            [
+                segment
+                for segment in output_segments
+                if segment.end_sample - segment.start_sample
+                >= self.min_output_segment_samples
+            ]
+        )
+
         return [
             SpeechSegment(
                 start_sample=segment.start_sample,
@@ -79,8 +88,6 @@ class WebRTCVADSegmenter:
                 audio=mono_audio[segment.start_sample : segment.end_sample].copy(),
             )
             for segment in output_segments
-            if segment.end_sample - segment.start_sample
-            >= self.min_output_segment_samples
         ]
 
     def _map_segments_to_output_samples(
@@ -183,3 +190,31 @@ class WebRTCVADSegmenter:
             merged.append(segment)
 
         return merged
+
+    def _group_segments(
+        self, segments: Sequence[_SegmentBounds]
+    ) -> list[_SegmentBounds]:
+        """Join consecutive phrases, and the pauses between them, into longer clips."""
+        # Bounds are padded, so subtract the padding from the pause limit.
+        max_gap_samples = self.settings.group_max_pause_samples - int(
+            self.sample_rate
+            * (self.settings.start_padding_ms + self.settings.end_padding_ms)
+            / 1000
+        )
+        grouped: list[_SegmentBounds] = []
+        for segment in segments:
+            if grouped:
+                current = grouped[-1]
+                if (
+                    current.end_sample - current.start_sample
+                    < self.settings.group_samples
+                    and segment.start_sample - current.end_sample < max_gap_samples
+                ):
+                    grouped[-1] = _SegmentBounds(
+                        start_sample=current.start_sample,
+                        end_sample=segment.end_sample,
+                    )
+                    continue
+            grouped.append(segment)
+
+        return grouped
